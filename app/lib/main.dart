@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:localsend_app/config/init.dart';
@@ -14,7 +15,6 @@ import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
 import 'package:localsend_app/widget/tv_text_field_shortcuts.dart';
 import 'package:localsend_app/widget/watcher/life_cycle_watcher.dart';
-import 'package:localsend_app/widget/watcher/shortcut_watcher.dart';
 import 'package:localsend_app/widget/watcher/tray_watcher.dart';
 import 'package:localsend_app/widget/watcher/window_brightness_watcher.dart';
 import 'package:localsend_app/widget/watcher/window_watcher.dart';
@@ -36,6 +36,11 @@ Future<void> main(List<String> args) async {
     return;
   }
 
+  if (defaultTargetPlatform == TargetPlatform.android && !await attachAndroid(container, () => _run(container))) return;
+  _run(container);
+}
+
+void _run(RefenaContainer container) {
   runApp(
     RefenaScope.withContainer(
       container: container,
@@ -77,6 +82,7 @@ class LocalSendApp extends StatelessWidget {
                 }
                 break;
               case AppLifecycleState.detached:
+                if (defaultTargetPlatform == TargetPlatform.android) break;
                 // The main isolate is only exited when all child isolates are exited.
                 // https://github.com/localsend/localsend/issues/1568
                 ref.redux(parentIsolateProvider).dispatch(IsolateDisposeAction());
@@ -85,23 +91,21 @@ class LocalSendApp extends StatelessWidget {
                 break;
             }
           },
-          child: ShortcutWatcher(
-            child: MaterialApp(
-              title: t.appName,
-              locale: TranslationProvider.of(context).flutterLocale,
-              supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              debugShowCheckedModeBanner: false,
-              theme: getTheme(colorMode, customColor, Brightness.light, dynamicColors, isTv: isTv),
-              darkTheme: getTheme(colorMode, customColor, Brightness.dark, dynamicColors, isTv: isTv),
-              themeMode: colorMode == ColorMode.oled ? ThemeMode.dark : themeMode,
-              builder: (context, child) => WindowBrightnessWatcher(child: TvTextFieldShortcuts(child: child!)),
-              navigatorKey: context.read(navigationProvider).key,
-              home: RouterinoHome(
-                builder: () => const HomePage(
-                  initialTab: HomeTab.receive,
-                  appStart: true,
-                ),
+          child: MaterialApp(
+            title: 'LocalRelay',
+            locale: TranslationProvider.of(context).flutterLocale,
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            debugShowCheckedModeBanner: false,
+            theme: getTheme(colorMode, customColor, Brightness.light, dynamicColors, isTv: isTv),
+            darkTheme: getTheme(colorMode, customColor, Brightness.dark, dynamicColors, isTv: isTv),
+            themeMode: colorMode == ColorMode.oled ? ThemeMode.dark : themeMode,
+            builder: (context, child) => WindowBrightnessWatcher(child: TvTextFieldShortcuts(child: child!)),
+            navigatorKey: context.read(navigationProvider).key,
+            home: RouterinoHome(
+              builder: () => const HomePage(
+                initialTab: HomeTab.receive,
+                appStart: true,
               ),
             ),
           ),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:localsend_app/gen/strings.g.dart';
+import 'package:localsend_app/relay/relay.dart';
 import 'package:localsend_app/util/native/taskbar_helper.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 
@@ -87,6 +88,9 @@ Stream<List<String>> get pendingStringsStream => _pendingStringsStreamController
 Future<void> setupMethodCallHandler() async {
   _methodChannel.setMethodCallHandler((call) async {
     switch (call.method) {
+      case 'shareFailed':
+        await notifyRelay('发送失败，请检查文件读取权限');
+        break;
       case 'onPendingFiles':
         _pendingFilesStreamController.add((call.arguments as List).cast<String>());
         break;

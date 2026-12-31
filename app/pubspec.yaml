@@ -4,7 +4,7 @@ homepage: https://localsend.org/
 publish_to: "none"
 resolution: workspace
 
-version: 1.19.1+66
+version: 1.20.0+67
 
 environment:
   flutter: ^3.41.0
@@ -51,6 +51,7 @@ dependencies:
   path_provider_foundation: 2.6.0
   permission_handler: 12.0.3
   pretty_qr_code: 3.6.0
+  mobile_scanner: 7.2.0
   refena_flutter: 3.5.0
   refena_inspector_client: 2.1.1
   routerino: 0.8.1

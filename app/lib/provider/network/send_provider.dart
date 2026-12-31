@@ -89,11 +89,12 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required Device target,
     required List<CrossFile> files,
     required bool background,
+    String? relaySessionId,
   }) async {
     // Pinned to the device the user picked, so the request is not sent at all
     // if someone else answers on that address.
     final client = ref.read(httpProvider).pinnedTo(target.fingerprint);
-    final sessionId = _uuid.v4();
+    final sessionId = relaySessionId ?? _uuid.v4();
     final createChecksums = ref.read(settingsProvider).createChecksums;
 
     // The ids are assigned upfront, so the checksums calculated below
@@ -219,6 +220,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       return;
     }
 
+    if (relaySessionId != null && hashes.length != files.length) {
+      throw StateError('文件校验失败');
+    }
     final requestState = hashedState.copyWith(
       files: hashedState.files.map(
         (id, sendingFile) => MapEntry(id, sendingFile.copyWith(file: sendingFile.file.withHash(hashes[id]))),
@@ -253,6 +257,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     String? pin;
     final prepareUploadCancelToken = rust_cancel.createCancellationToken();
     _prepareUploadCancelTokens[sessionId] = prepareUploadCancelToken;
+    final deadline = relaySessionId == null ? null : Timer(const Duration(seconds: 12), prepareUploadCancelToken.cancel);
     try {
       do {
         invalidPin = false;
@@ -276,6 +281,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
           _reportOutbound(target);
           switch (e.status) {
             case 401:
+              if (relaySessionId != null) throw StateError('接收端需要验证');
               invalidPin = true;
 
               // wait until animation is finished
@@ -364,6 +370,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
         }
       } while (invalidPin);
     } finally {
+      deadline?.cancel();
       _prepareUploadCancelTokens.remove(sessionId);
     }
 
@@ -408,6 +415,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       }
     }
 
+    if (relaySessionId != null && (fileMap.length != files.length || !fileMap.keys.every(requestState.files.containsKey))) {
+      throw StateError('接收端未接受全部文件');
+    }
     if (fileMap.isEmpty) {
       // receiver has nothing selected
       state = state.updateSession(
@@ -479,9 +489,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
     // Keep the process alive for the whole transfer. Started here, while the app is still in the
     // foreground, because Android 12+ rejects starting a foreground service from the background.
-    TransferNotification.start(sessionId: sessionId, receiving: false);
+    if (relaySessionId == null) TransferNotification.start(sessionId: sessionId, receiving: false);
 
-    await _sendLoop(sessionId, sendingFiles);
+    await _sendLoop(sessionId, sendingFiles, retain: relaySessionId != null);
   }
 
   /// Tells the discovery whether [target] could be reached at the address it
@@ -545,7 +555,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
   }
 
-  Future<void> _sendLoop(String sessionId, Map<String, SendingFile> files) async {
+  Future<void> _sendLoop(String sessionId, Map<String, SendingFile> files, {bool retain = false}) async {
     state = state.updateSession(
       sessionId: sessionId,
       state: (s) => s?.copyWith(startTime: DateTime.now().millisecondsSinceEpoch),
@@ -556,10 +566,10 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       files: files.values.toList(),
     );
 
-    _finish(sessionId: sessionId);
+    _finish(sessionId: sessionId, retain: retain);
   }
 
-  void _finish({required String sessionId}) {
+  void _finish({required String sessionId, bool retain = false}) {
     final sessionState = state[sessionId];
     if (sessionState == null) {
       return;
@@ -572,7 +582,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       _logger.info('Transfer was canceled.');
     } else {
       final hasError = ref.read(fileTransferProvider).getStatuses(sessionId).any((status) => status == FileStatus.failed);
-      if (!hasError && sessionState.background == true) {
+      if (!retain && !hasError && sessionState.background == true) {
         // close session because everything is fine and it is in background
         closeSession(sessionId);
         _logger.info('Transfer finished and session removed.');
@@ -845,7 +855,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     _hashCancelTokens.remove(sessionId)?.cancel();
     _prepareUploadCancelTokens.remove(sessionId)?.cancel();
     state = state.removeSession(ref, sessionId);
-    if (sessionState.status == SessionStatus.finished && ref.read(settingsProvider).sendMode == SendMode.single) {
+    if (!sessionState.background && sessionState.status == SessionStatus.finished && ref.read(settingsProvider).sendMode == SendMode.single) {
       // clear selected files
       ref.redux(selectedSendingFilesProvider).dispatch(ClearSelectionAction());
     }
