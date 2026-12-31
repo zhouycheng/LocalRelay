@@ -363,6 +363,9 @@ class _ReceiveSession {
   /// files of the session.
   final Set<String> createdDirectories = {};
 
+  // Parallel uploads can choose a name before either file has been published.
+  final Set<String> reservedPaths = {};
+
   /// One queue per file ID, so that uploads of the same file do not overlap.
   ///
   /// A sender may upload the same file again after it was rejected because of
@@ -665,6 +668,7 @@ Future<void> _handleFileUpload({
             fileName: desiredName,
             saveToGallery: shouldSaveToGallery,
             createdDirectories: session.createdDirectories,
+            reservedPaths: session.reservedPaths,
             androidSdkInt: config.androidSdkInt,
           );
     session.targets[fileId] = target;
@@ -704,8 +708,7 @@ Future<void> _handleFileUpload({
       );
     }
   } catch (e, st) {
-    // The incomplete file is kept: a retry of this file overwrites it, and
-    // otherwise it stays behind as the partial file of a failed transfer.
+    // Path uploads stay temporary until Rust verifies the entire payload.
     _logger.severe('Failed to save file', e, st);
     emitFailed(e);
     return;

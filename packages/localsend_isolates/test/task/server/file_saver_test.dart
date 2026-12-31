@@ -55,6 +55,23 @@ void main() {
     expect(File(p.join(tempDir.path, 'file.txt')).readAsStringSync(), 'hello');
   });
 
+  test('reserves distinct paths for concurrent files with the same name', () async {
+    final reserved = <String>{};
+    final paths = await Future.wait(
+      List.generate(2, (_) async {
+        final (path, _, _) = await digestFilePathAndPrepareDirectory(
+          parentDirectory: tempDir.path,
+          fileName: 'photo.jpg',
+          createdDirectories: {},
+          reservedPaths: reserved,
+        );
+        return p.basename(path);
+      }),
+    );
+    expect(paths, unorderedEquals(['photo.jpg', 'photo (2).jpg']));
+    expect(tempDir.listSync(), isEmpty);
+  });
+
   test('still rejects path traversal', () async {
     await expectLater(
       digest(tempDir.path, p.join('..', 'escaped', 'file.txt')),

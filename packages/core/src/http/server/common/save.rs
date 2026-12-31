@@ -1,8 +1,8 @@
 use crate::crypto;
 use bytes::Bytes;
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
 use hyper::Request;
+use hyper::body::Incoming;
 use std::future::Future;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
@@ -36,7 +36,7 @@ pub enum FileUploadTarget {
         result_rx: oneshot::Receiver<Result<(), String>>,
     },
 
-    /// The server writes the file to this path (created or truncated)
+    /// The server publishes a verified file at this unused path
     /// and reports the result on `result_tx`.
     ///
     /// Timestamps provided in the sender's file metadata are applied to the
@@ -102,6 +102,38 @@ pub(crate) enum SaveResult {
     HashMismatch,
 }
 
+struct PendingPath(PathBuf);
+
+impl Drop for PendingPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+// Android shared storage can reject hard links. Publish without replacing a competing file.
+#[cfg(target_os = "android")]
+fn publish_download(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both C strings stay alive until the synchronous rename returns.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Forwards the body of `req` to `target`.
 pub(crate) async fn save_req_to_target(
     req: Request<Incoming>,
@@ -116,6 +148,7 @@ pub(crate) async fn save_req_to_target(
     // For [FileUploadTarget::Path] and [FileUploadTarget::Fd], the application's
     // result channel is answered by this function once the complete outcome
     // (including the checksum verification) is known.
+    let mut pending = None;
     let (binary_tx, result_rx, app_result_tx) = match target {
         FileUploadTarget::Stream {
             binary_tx,
@@ -126,12 +159,17 @@ pub(crate) async fn save_req_to_target(
             result_tx,
             progress_tx,
         } => {
+            let temp = path.with_file_name(format!(".{}.part", uuid::Uuid::new_v4()));
+            let writer = match tokio::fs::File::create_new(&temp).await {
+                Ok(file) => file,
+                Err(e) => {
+                    let _ = result_tx.send(Err(e.to_string()));
+                    return SaveResult::Failed;
+                }
+            };
+            pending = Some((PendingPath(temp), path));
             let (binary_tx, result_rx) = spawn_file_writer(
-                async move {
-                    tokio::fs::File::create(&path)
-                        .await
-                        .map_err(|e| format!("Failed to create {}: {e}", path.display()))
-                },
+                async move { Ok(writer) },
                 file_size,
                 progress_tx,
                 timestamps,
@@ -233,6 +271,16 @@ pub(crate) async fn save_req_to_target(
             }
         }
 
+        if let Some((temp, path)) = pending {
+            // A second sender or another app may have created the destination during the upload.
+            #[cfg(not(target_os = "android"))]
+            let published = tokio::fs::hard_link(&temp.0, &path).await;
+            #[cfg(target_os = "android")]
+            let published = publish_download(&temp.0, &path);
+            if let Err(e) = published {
+                break 'outcome (SaveResult::Failed, Some(e.to_string()));
+            }
+        }
         (SaveResult::Success, None)
     };
 
