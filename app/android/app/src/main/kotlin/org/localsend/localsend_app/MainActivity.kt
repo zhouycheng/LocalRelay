@@ -39,29 +39,20 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
-    /// share_handler drops share intents arriving via onNewIntent while the Dart side
-    /// is not subscribed to its media stream yet, which happens when this singleTask
-    /// activity is relaunched into an existing task while the app is still starting.
-    /// Hold such intents back until Dart reports readiness ("shareIntentReady"), then
-    /// replay them through the regular plugin path.
-    private val pendingShareIntents = mutableListOf<Intent>()
-    private var shareIntentReady = false
+    override fun provideFlutterEngine(context: Context) = RelayEngine.get(context)
+    override fun shouldDestroyEngineWithHost() = false
 
-    override fun onNewIntent(intent: Intent) {
-        if (!shareIntentReady && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
-            pendingShareIntents.add(intent)
-            return
+    override fun onDestroy() {
+        if (isFinishing) {
+            RelayEngine.detach()
+            stopService(Intent(this, ReceiveService::class.java))
         }
-        super.onNewIntent(intent)
+        super.onDestroy()
     }
 
-    private fun onShareIntentReady() {
-        shareIntentReady = true
-        val pending = pendingShareIntents.toList()
-        pendingShareIntents.clear()
-        for (intent in pending) {
-            super.onNewIntent(intent)
-        }
+    override fun onNewIntent(intent: Intent) {
+        if (intent.action == Intent.ACTION_MAIN) RelayEngine.command("open")
+        super.onNewIntent(intent)
     }
 
     // Overriding the static methods we need from the Java class, as described
@@ -78,6 +69,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        RelayEngine.attach()
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL
@@ -115,11 +107,6 @@ class MainActivity : FlutterActivity() {
 
                 "openGallery" -> {
                     openGallery()
-                    result.success(null)
-                }
-
-                "shareIntentReady" -> {
-                    onShareIntentReady()
                     result.success(null)
                 }
 

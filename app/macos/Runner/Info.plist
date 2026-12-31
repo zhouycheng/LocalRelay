@@ -5,11 +5,11 @@
     <key>LSUIElement</key>
 	<true/>
     <key>AppIdentifierPrefix</key>
-	<string>$(AppIdentifierPrefix)</string>
+	<string>$(TeamIdentifierPrefix)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-    <string>LocalSend</string>
+    <string>LocalRelay</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -121,6 +121,15 @@
         <string>_lnp._tcp.</string>
     </array>
 
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>app.localrelay.share-job</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>localrelayjob</string></array></dict>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -138,6 +147,10 @@
             <array>
                 <string>public.data</string>
                 <string>public.content</string>
+                <string>public.folder</string>
+                <string>public.directory</string>
+                <string>com.apple.package</string>
+                <string>com.apple.application-bundle</string>
             </array>
         </dict>
     </array>
@@ -146,18 +159,21 @@
     <array>
         <dict>
             <key>NSMenuItem</key>
-            <dict>
-                <key>default</key>
-                <string>Send to LocalSend</string>
-            </dict>
-            <key>NSMessage</key>
-            <string>handleSendTextService</string>
-            <key>NSPortName</key>
-            <string>LocalSend</string>
+            <dict><key>default</key><string>LocalRelay · 发给默认设备</string></dict>
+            <key>NSMessage</key><string>sendRelayFiles</string>
+            <key>NSUserData</key><string>--relay-default</string>
+            <key>NSPortName</key><string>LocalRelay</string>
             <key>NSSendTypes</key>
-            <array>
-                <string>public.plain-text</string>
-            </array>
+            <array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>LocalRelay · 发给预发列表</string></dict>
+            <key>NSMessage</key><string>sendRelayFiles</string>
+            <key>NSUserData</key><string>--relay-group</string>
+            <key>NSPortName</key><string>LocalRelay</string>
+            <key>NSSendTypes</key>
+            <array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
         </dict>
     </array>
 </dict>

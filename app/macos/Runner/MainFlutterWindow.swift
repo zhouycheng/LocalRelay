@@ -4,6 +4,8 @@ import window_manager
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
+    // Flutter needs a first frame even for a background share.
+    alphaValue = 0
     let flutterViewController = FlutterViewController.init()
 
     // Register before installing the view controller: Dart can start before `applicationDidFinishLaunching`

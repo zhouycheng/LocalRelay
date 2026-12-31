@@ -80,39 +80,28 @@ class ExtensionController: NSViewController {
     }
     
     override func loadView() {
-        Task { @MainActor in // Not sure if this is needed, but added just in case.
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    private var started = false
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // ShareKit defers completion while its remote view is still opening.
+        guard !started, let context = extensionContext else { return }
+        started = true
+        Task { @MainActor in
             do {
-                extensionContext!.completeRequest(
-                    returningItems: try await run(extensionContext!),
-                    completionHandler: nil
-                )
+                try await run(context)
             } catch {
-                extensionContext!.cancelRequest(withError: error)
+                context.cancelRequest(withError: error)
             }
         }
     }
     
-    func run(_ context: NSExtensionContext) async throws -> [NSExtensionItem] { [] }
+    func run(_ context: NSExtensionContext) async throws { throw CocoaError(.featureUnsupported) }
 }
 
 extension NSItemProvider: @unchecked Sendable {}
-
-fileprivate func isAppRunning(at url: URL) -> Bool {
-    NSWorkspace.shared.runningApplications.contains { $0.bundleURL == url }
-}
-
-func launchAppIfNeeded(appURL: URL) {
-    guard !isAppRunning(at: appURL) else { return }
-    NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration()) { (app, error) in
-        if let error = error {
-            print("Error opening the application: \(error.localizedDescription)")
-        } else if let app = app {
-            print("Application opened successfully: \(app.bundleIdentifier ?? "")")
-        } else {
-            print("Failed to open the application for an unknown reason")
-        }
-    }
-}
 
 /// Peel off 3 directory levels to get the containing app URL from the app extension
 /// MY_APP.app/Contents/PlugIns/MY_APP_EXTENSION.appex

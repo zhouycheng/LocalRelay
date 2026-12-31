@@ -1,4 +1,5 @@
 import Cocoa
+import UserNotifications
 import FlutterMacOS
 import Defaults
 import DockProgress
@@ -11,7 +12,18 @@ enum DockIcon: CaseIterable {
 }
 
 @main
-class AppDelegate: FlutterAppDelegate {
+class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
+    private var pendingCommands = [[String]]()
+    private var ready = false
+    private var launched = false
+    private var launchResult: FlutterResult?
+    private var shareLaunch = false
+    private var failedHandoff = false
+    private var consumed = Set<UUID>()
+
+    private var launchArguments: [String] {
+        shareLaunch ? ["--hidden"] : Array(CommandLine.arguments.dropFirst())
+    }
     private var statusItem: NSStatusItem?
     private var channel: FlutterMethodChannel?
     private var pendingFilesObservation: Defaults.Observation?
@@ -33,8 +45,24 @@ class AppDelegate: FlutterAppDelegate {
         channel?.setMethodCallHandler(handleFlutterCall)
     }
 
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if #available(macOS 11, *) {
+            completionHandler([.banner, .list])
+        } else {
+            completionHandler([.alert])
+        }
+    }
+
     override func applicationDidFinishLaunching(_ notification: Notification) {
+        launched = true
+        launchResult?(launchArguments)
+        launchResult = nil
         NSApplication.shared.servicesProvider = self
+        UNUserNotificationCenter.current().delegate = self
+        if !launchArguments.contains("--hidden") {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
         
         let localsendBrandColor = NSColor(red: 0, green: 0.392, blue: 0.353, alpha: 0.8) // #00645a
         DockProgress.style = .squircle(color: localsendBrandColor)
@@ -128,7 +156,12 @@ class AppDelegate: FlutterAppDelegate {
             }
         }
         
-        if !filePaths.isEmpty {
+        if filePaths.count != pendingFileBookmarks.count {
+            for path in filePaths {
+                SecurityScopedResourceManager.shared.stopAccessing(url: URL(fileURLWithPath: path))
+            }
+            channel?.invokeMethod("shareFailed", arguments: nil)
+        } else if !filePaths.isEmpty {
             channel?.invokeMethod("onPendingFiles", arguments: filePaths)
         }
         if !pendingStrings.isEmpty {
@@ -146,7 +179,33 @@ class AppDelegate: FlutterAppDelegate {
         switch call.method {
         case "methodChannelInitialized":
             /// Any call to the channel is dropped until methodChannelInitialized is called from Flutter
+            ready = true
+            for command in pendingCommands {
+                channel?.invokeMethod("onPendingFiles", arguments: command)
+            }
+            pendingCommands.removeAll()
+            if failedHandoff { channel?.invokeMethod("shareFailed", arguments: nil) }
             setupPendingItemsObservation()
+            result(nil)
+        case "releaseFiles":
+            for path in call.arguments as? [String] ?? [] where path.hasPrefix("/") {
+                release(path)
+            }
+            result(nil)
+        case "launchArguments":
+            if launched { result(launchArguments) } else { launchResult = result }
+        case "availableBytes":
+            guard let path = call.arguments as? String,
+                  let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path) else {
+                result(nil)
+                return
+            }
+            result(attributes[.systemFreeSize])
+        case "relayResult":
+            let content = UNMutableNotificationContent()
+            content.title = "LocalRelay"
+            content.body = call.arguments as? String ?? ""
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "delivery", content: content, trigger: nil))
             result(nil)
         case "setupStatusBar":
             let i18n = call.arguments as! [String: String]
@@ -270,42 +329,99 @@ class AppDelegate: FlutterAppDelegate {
         }
     }
     
-    override func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        /**
-         Although file URLs shared via the dock icon or the "open with" file menu item already contain access permission, we pass this through the bookmark mechanism for uniformity and readability of the code with URLs shared from the share extension.
-         - SeeAlso: [Enabling App Sandbox#Enabling User-Selected File Access](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html#//apple_ref/doc/uid/TP40011195-CH4-SW6)
-         - SeeAlso: [``Shared/createBookmarkForFile(at:)``](x-source-tag://create-bookmark-func)
-         */
-        if let fileBookmark = createBookmarkForFile(at: URL(fileURLWithPath: filename)) {
-            Defaults[.pendingFiles].append(fileBookmark)
+    // AppKit can deliver command-line paths as open events before Dart hands
+    // the same batch to the resident process. Keep these out of shared defaults.
+    private func opened(_ paths: [String]) {
+        if !ready && CommandLine.arguments.dropFirst().first.map({ ["--relay-default", "--relay-group"].contains($0) }) == true {
+            return
         }
+        guard !paths.isEmpty else { return }
+        let urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        guard let ticket = urls.first(where: { $0.pathExtension == "localrelayjob" }) else {
+            dispatchFiles(paths)
+            return
+        }
+        if !launched { shareLaunch = true }
+        func fail() {
+            if ready { channel?.invokeMethod("shareFailed", arguments: nil) } else { failedHandoff = true }
+        }
+        guard let token = UUID(uuidString: ticket.deletingPathExtension().lastPathComponent),
+              !consumed.contains(token), urls.count == 1,
+              let home = getpwuid(getuid())?.pointee.pw_dir else { return }
+        // Only the two extension containers can choose a route. Never take an action from the document.
+        let containers = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Containers")
+        let actions = ["SingleShare": "--relay-default", "GroupShare": "--relay-group"]
+        let dir = ticket.deletingLastPathComponent().path
+        guard let route = actions.first(where: {
+            containers.appendingPathComponent("app.localrelay.desktop." + $0.key + "/Data/tmp").path == dir
+        })?.value,
+              let meta = try? ticket.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .fileSizeKey]),
+              meta.isRegularFile == true, meta.isSymbolicLink == false, (meta.fileSize ?? Int.max) <= 16 * 1024 * 1024,
+              let created = meta.creationDate, abs(created.timeIntervalSinceNow) < 60,
+              let payload = try? Data(contentsOf: ticket),
+              let bookmarks = try? PropertyListDecoder().decode([Data].self, from: payload),
+              (1...999).contains(bookmarks.count) else {
+            fail()
+            return
+        }
+        consumed.insert(token)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 65) { [weak self] in self?.consumed.remove(token) }
+        try? FileManager.default.removeItem(at: ticket)
+        var selected = [URL]()
+        do {
+            for bookmark in bookmarks {
+                var stale = false
+                let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                                  relativeTo: nil, bookmarkDataIsStale: &stale)
+                guard !stale, url.isFileURL else { throw CocoaError(.fileReadUnknown) }
+                if url.startAccessingSecurityScopedResource() {
+                    scoped[url.path, default: []].append(url)
+                }
+                selected.append(url)
+            }
+            dispatchFiles([route] + selected.map { $0.path })
+        } catch {
+            for url in selected { release(url.path) }
+            fail()
+        }
+    }
+
+    private var scoped = [String: [URL]]()
+    private func release(_ path: String) {
+        if let url = scoped[path]?.popLast() {
+            url.stopAccessingSecurityScopedResource()
+            if scoped[path]?.isEmpty == true { scoped[path] = nil }
+            return
+        }
+        SecurityScopedResourceManager.shared.stopAccessing(url: URL(fileURLWithPath: path))
+    }
+
+    override func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+        opened([filename])
         return true
     }
-    
+
     override func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        for filename in filenames {
-            if let fileBookmark = createBookmarkForFile(at: URL(fileURLWithPath: filename)) {
-                Defaults[.pendingFiles].append(fileBookmark)
-            }
-        }
+        opened(filenames)
+        sender.reply(toOpenOrPrint: .success)
     }
 
     override func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if url.isFileURL {
-                if let fileBookmark = createBookmarkForFile(at: url) {
-                    Defaults[.pendingFiles].append(fileBookmark)
-                }
-            } else {
-                Defaults[.pendingStrings].append(url.absoluteString)
-            }
-        }
+        opened(urls.filter { $0.isFileURL }.map { $0.path })
     }
-    // END: handle opened files
 
-    /// Also handles text dropped on the Dock icon
-    @objc func handleSendTextService(_ pasteboard: NSPasteboard, userData: String, error: NSErrorPointer) {
-        guard let string = pasteboard.string(forType: .string) else { return }
-        Defaults[.pendingStrings].append(string)
+    @objc func sendRelayFiles(_ pasteboard: NSPasteboard, userData: String, error: NSErrorPointer) {
+        guard ["--relay-default", "--relay-group"].contains(userData),
+              let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return }
+        dispatchFiles([userData] + urls.map { $0.path })
+    }
+
+    private func dispatchFiles(_ command: [String]) {
+        if ready {
+            channel?.invokeMethod("onPendingFiles", arguments: command)
+        } else {
+            pendingCommands.append(command)
+        }
     }
 }

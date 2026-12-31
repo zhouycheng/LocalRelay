@@ -17,7 +17,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "053DADD92C8945EF00C3B4DE"
-               BuildableName = "ShareExtension.appex"
+               BuildableName = "SingleShare.appex"
                BlueprintName = "ShareExtension"
                ReferencedContainer = "container:Runner.xcodeproj">
             </BuildableReference>
