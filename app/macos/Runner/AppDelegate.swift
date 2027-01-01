@@ -1,12 +1,9 @@
 import Cocoa
+import UserNotifications
 import FlutterMacOS
 import Defaults
 import DockProgress
 import LaunchAtLogin
-
-extension Defaults.Keys {
-    static let destinationFolderBookmark = Key<FileBookmarkData?>("destinationFolderBookmark", default: nil, suite: .standard)
-}
 
 enum DockIcon: CaseIterable {
     case regular
@@ -15,13 +12,22 @@ enum DockIcon: CaseIterable {
 }
 
 @main
-class AppDelegate: FlutterAppDelegate {
+class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
+    private var pendingCommands = [[String]]()
+    private var ready = false
+    private var launched = false
+    private var launchResult: FlutterResult?
+    private var shareLaunch = false
+    private var failedHandoff = false
+    private var consumed = Set<UUID>()
+
+    private var launchArguments: [String] {
+        shareLaunch ? ["--hidden"] : Array(CommandLine.arguments.dropFirst())
+    }
     private var statusItem: NSStatusItem?
     private var channel: FlutterMethodChannel?
-    /// Files and strings that wait to be sent to Flutter, see `addPendingItems`.
-    private var pendingFiles: [FileBookmarkData] = []
-    private var pendingStrings: [String] = []
-    private var isMethodChannelInitialized = false
+    private var pendingFilesObservation: Defaults.Observation?
+    private var pendingStringsObservation: Defaults.Observation?
     private var isLaunchedAsLoginItem: Bool?
     private var pendingLoginItemResults: [FlutterResult] = []
     
@@ -39,8 +45,23 @@ class AppDelegate: FlutterAppDelegate {
         channel?.setMethodCallHandler(handleFlutterCall)
     }
 
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if #available(macOS 11, *) {
+            completionHandler([.banner, .list])
+        } else {
+            completionHandler([.alert])
+        }
+    }
+
     override func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.servicesProvider = self
+        launched = true
+        launchResult?(launchArguments)
+        launchResult = nil
+        UNUserNotificationCenter.current().delegate = self
+        if !launchArguments.contains("--hidden") {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
         
         let localsendBrandColor = NSColor(red: 0, green: 0.392, blue: 0.353, alpha: 0.8) // #00645a
         DockProgress.style = .squircle(color: localsendBrandColor)
@@ -59,11 +80,16 @@ class AppDelegate: FlutterAppDelegate {
         return false
     }
     
-    /// Queues files and strings for Flutter. They are sent right away if Flutter is ready to receive them.
-    func addPendingItems(files: [FileBookmarkData] = [], strings: [String] = []) {
-        pendingFiles.append(contentsOf: files)
-        pendingStrings.append(contentsOf: strings)
-        sendPendingItemsToFlutter()
+    private func setupPendingItemsObservation() {
+        self.pendingFilesObservation = Defaults.observe(.pendingFiles) { change in
+            guard !Defaults[.pendingFiles].isEmpty else { return }
+            self.sendPendingItemsToFlutter()
+        }
+        
+        self.pendingStringsObservation = Defaults.observe(.pendingStrings) { change in
+            guard !Defaults[.pendingStrings].isEmpty else { return }
+            self.sendPendingItemsToFlutter()
+        }
     }
     
     private func setDockIcon(icon: DockIcon) {
@@ -77,13 +103,38 @@ class AppDelegate: FlutterAppDelegate {
         }
     }
     
+    private func updateStatusBarProgress(_ percent: Int?) {
+        guard let button = statusItem?.button else { return }
+        guard let percent else {
+            let image = NSImage(named: "StatusBarItemIcon")
+            image?.size = NSSize(width: 18, height: 18)
+            image?.isTemplate = true
+            button.image = image
+            return
+        }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let track = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            track.lineWidth = 2.5
+            NSColor.black.withAlphaComponent(0.28).setStroke()
+            track.stroke()
+
+            let arc = NSBezierPath()
+            arc.lineWidth = track.lineWidth
+            arc.lineCapStyle = .round
+            arc.appendArc(withCenter: NSPoint(x: rect.midX, y: rect.midY), radius: 7,
+                          startAngle: 90, endAngle: 90 - CGFloat(max(1, percent)) * 3.6, clockwise: true)
+            NSColor.black.setStroke()
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = true
+        button.image = image
+    }
+
     private func setupStatusBarItem(i18n: [String: String]) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            let image = NSImage(named: "StatusBarItemIcon")
-            image!.size = NSSize(width: 18, height: 18)
-            image!.isTemplate = true
-            button.image = image
+            updateStatusBarProgress(nil)
             
             let menu = NSMenu()
             
@@ -118,27 +169,31 @@ class AppDelegate: FlutterAppDelegate {
         NSApp.terminate(nil)
     }
     
-    private func sendPendingItemsToFlutter() {
-        guard isMethodChannelInitialized, !(pendingFiles.isEmpty && pendingStrings.isEmpty) else { return }
-        
-        let fileBookmarks = pendingFiles
-        let strings = pendingStrings
-        pendingFiles = []
-        pendingStrings = []
-        
+    func sendPendingItemsToFlutter() {
+        let pendingFileBookmarks = Defaults[.pendingFiles]
+        let pendingStrings = Defaults[.pendingStrings]
         var filePaths: [String] = []
-        for bookmark in fileBookmarks {
+        
+        for bookmark in pendingFileBookmarks {
             if let url = SecurityScopedResourceManager.shared.startAccessing(bookmark: bookmark) {
                 filePaths.append(url.path)
             }
         }
         
-        if !filePaths.isEmpty {
+        if filePaths.count != pendingFileBookmarks.count {
+            for path in filePaths {
+                SecurityScopedResourceManager.shared.stopAccessing(url: URL(fileURLWithPath: path))
+            }
+            channel?.invokeMethod("shareFailed", arguments: nil)
+        } else if !filePaths.isEmpty {
             channel?.invokeMethod("onPendingFiles", arguments: filePaths)
         }
-        if !strings.isEmpty {
-            channel?.invokeMethod("onPendingStrings", arguments: strings)
+        if !pendingStrings.isEmpty {
+            channel?.invokeMethod("onPendingStrings", arguments: pendingStrings)
         }
+        
+        Defaults[.pendingFiles] = []
+        Defaults[.pendingStrings] = []
         
         self.showLocalSendFromMenuBar()
     }
@@ -148,8 +203,33 @@ class AppDelegate: FlutterAppDelegate {
         switch call.method {
         case "methodChannelInitialized":
             /// Any call to the channel is dropped until methodChannelInitialized is called from Flutter
-            isMethodChannelInitialized = true
-            sendPendingItemsToFlutter()
+            ready = true
+            for command in pendingCommands {
+                channel?.invokeMethod("onPendingFiles", arguments: command)
+            }
+            pendingCommands.removeAll()
+            if failedHandoff { channel?.invokeMethod("shareFailed", arguments: nil) }
+            setupPendingItemsObservation()
+            result(nil)
+        case "releaseFiles":
+            for path in call.arguments as? [String] ?? [] where path.hasPrefix("/") {
+                release(path)
+            }
+            result(nil)
+        case "launchArguments":
+            if launched { result(launchArguments) } else { launchResult = result }
+        case "availableBytes":
+            guard let path = call.arguments as? String,
+                  let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path) else {
+                result(nil)
+                return
+            }
+            result(attributes[.systemFreeSize])
+        case "relayResult":
+            let content = UNMutableNotificationContent()
+            content.title = "LocalRelay"
+            content.body = call.arguments as? String ?? ""
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "delivery", content: content, trigger: nil))
             result(nil)
         case "setupStatusBar":
             let i18n = call.arguments as! [String: String]
@@ -187,7 +267,7 @@ class AppDelegate: FlutterAppDelegate {
                 NSWindow.removeFrame(usingName: windowFrameStorageName)
             }
             result(nil)
-        case "removeDestinationFolderAccess":
+        case "removeExistingDestinationAccess", "removeDestinationFolderAccess":
             removeExistingDestinationAccess()
             result(nil)
         case "persistDestinationFolderAccess":
@@ -198,6 +278,9 @@ class AppDelegate: FlutterAppDelegate {
             } catch {
                 result(FlutterError(code: "REQUEST_FOLDER_ACCESS_FAILED", message: "An error occurred while requesting folder access", details: nil))
             }
+        case "updateStatusBarProgress":
+            updateStatusBarProgress(call.arguments as? Int)
+            result(nil)
         case "updateDockProgress":
             let progress = call.arguments as! Double
             DockProgress.progress = progress
@@ -273,48 +356,92 @@ class AppDelegate: FlutterAppDelegate {
         }
     }
     
+    // AppKit can deliver command-line paths as open events before Dart hands
+    // the same batch to the resident process. Keep these out of shared defaults.
+    private func opened(_ paths: [String]) {
+        if !ready && CommandLine.arguments.dropFirst().first.map({ ["--relay-default"].contains($0) }) == true {
+            return
+        }
+        guard !paths.isEmpty else { return }
+        let urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        guard let ticket = urls.first(where: { $0.pathExtension == "localrelayjob" }) else {
+            dispatchFiles(paths)
+            return
+        }
+        if !launched { shareLaunch = true }
+        func fail() {
+            if ready { channel?.invokeMethod("shareFailed", arguments: nil) } else { failedHandoff = true }
+        }
+        guard let token = UUID(uuidString: ticket.deletingPathExtension().lastPathComponent),
+              !consumed.contains(token), urls.count == 1,
+              let home = getpwuid(getuid())?.pointee.pw_dir else { return }
+        // Only the two extension containers can choose a route. Never take an action from the document.
+        let containers = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Containers")
+        let actions = ["SingleShare": "--relay-default"]
+        let dir = ticket.deletingLastPathComponent().path
+        guard let route = actions.first(where: {
+            containers.appendingPathComponent("app.localrelay.desktop." + $0.key + "/Data/tmp").path == dir
+        })?.value,
+              let meta = try? ticket.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .fileSizeKey]),
+              meta.isRegularFile == true, meta.isSymbolicLink == false, (meta.fileSize ?? Int.max) <= 16 * 1024 * 1024,
+              let created = meta.creationDate, abs(created.timeIntervalSinceNow) < 60,
+              let payload = try? Data(contentsOf: ticket),
+              let bookmarks = try? PropertyListDecoder().decode([Data].self, from: payload),
+              (1...999).contains(bookmarks.count) else {
+            fail()
+            return
+        }
+        consumed.insert(token)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 65) { [weak self] in self?.consumed.remove(token) }
+        try? FileManager.default.removeItem(at: ticket)
+        var selected = [URL]()
+        do {
+            for bookmark in bookmarks {
+                var stale = false
+                let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                                  relativeTo: nil, bookmarkDataIsStale: &stale)
+                guard !stale, url.isFileURL else { throw CocoaError(.fileReadUnknown) }
+                if url.startAccessingSecurityScopedResource() {
+                    scoped[url.path, default: []].append(url)
+                }
+                selected.append(url)
+            }
+            dispatchFiles([route] + selected.map { $0.path })
+        } catch {
+            for url in selected { release(url.path) }
+            fail()
+        }
+    }
+
+    private var scoped = [String: [URL]]()
+    private func release(_ path: String) {
+        if let url = scoped[path]?.popLast() {
+            url.stopAccessingSecurityScopedResource()
+            if scoped[path]?.isEmpty == true { scoped[path] = nil }
+            return
+        }
+        SecurityScopedResourceManager.shared.stopAccessing(url: URL(fileURLWithPath: path))
+    }
+
     override func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        /**
-         Although file URLs shared via the dock icon or the "open with" file menu item already contain access permission, we pass this through the bookmark mechanism for uniformity and readability of the code with URLs shared from the share extension.
-         - SeeAlso: [Enabling App Sandbox#Enabling User-Selected File Access](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html#//apple_ref/doc/uid/TP40011195-CH4-SW6)
-         - SeeAlso: [``Shared/createBookmarkForFile(at:)``](x-source-tag://create-bookmark-func)
-         */
-        handleOpenedURLs([URL(fileURLWithPath: filename)])
+        opened([filename])
         return true
     }
-    
+
     override func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        handleOpenedURLs(filenames.map { URL(fileURLWithPath: $0) })
+        opened(filenames)
+        sender.reply(toOpenOrPrint: .success)
     }
 
     override func application(_ application: NSApplication, open urls: [URL]) {
-        handleOpenedURLs(urls)
+        opened(urls.filter { $0.isFileURL }.map { $0.path })
     }
-    
-    private func handleOpenedURLs(_ urls: [URL]) {
-        var files: [FileBookmarkData] = []
-        var strings: [String] = []
-        
-        for url in urls {
-            if !url.isFileURL {
-                strings.append(url.absoluteString)
-            } else if let handoff = ShareHandoff.consume(at: url) {
-                /// Items from the share extension
-                /// - SeeAlso: [``Shared/ShareHandoff``](x-source-tag://share-handoff)
-                files.append(contentsOf: handoff.files)
-                strings.append(contentsOf: handoff.strings)
-            } else if let fileBookmark = createBookmarkForFile(at: url) {
-                files.append(fileBookmark)
-            }
-        }
-        
-        addPendingItems(files: files, strings: strings)
-    }
-    // END: handle opened files
 
-    /// Also handles text dropped on the Dock icon
-    @objc func handleSendTextService(_ pasteboard: NSPasteboard, userData: String, error: NSErrorPointer) {
-        guard let string = pasteboard.string(forType: .string) else { return }
-        addPendingItems(strings: [string])
+    private func dispatchFiles(_ command: [String]) {
+        if ready {
+            channel?.invokeMethod("onPendingFiles", arguments: command)
+        } else {
+            pendingCommands.append(command)
+        }
     }
 }

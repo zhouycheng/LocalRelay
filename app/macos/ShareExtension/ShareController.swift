@@ -1,48 +1,76 @@
-import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 final class ShareController: ExtensionController {
-    override func run(_ context: NSExtensionContext) async throws -> [NSExtensionItem] {
+    override func run(_ context: NSExtensionContext) async throws {
+        let items = context.attachments
+        guard (1...999).contains(items.count) else { throw CocoaError(.fileReadUnknown) }
         var urls: [URL] = []
-        var string: String?
-        
-        for attachment in context.attachments {
-            if attachment.hasItemConforming(to: .url) {
-                do {
-                    let url = try await attachment.loadItem(ofClass: NSURL.self) as URL
-                    if url.isFileURL {
-                        urls.append(url)
-                    } else {
-                        string = url.absoluteString
-                    }
-                } catch {
-                    print("Failed to load URL: \(error)")
+        for item in items {
+            let url: URL
+            if item.hasItemConforming(to: .fileURL) {
+                let value = try await item.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil)
+                if let file = value as? URL {
+                    url = file
+                } else if let data = value as? Data, let file = URL(dataRepresentation: data, relativeTo: nil) {
+                    url = file
+                } else {
+                    throw CocoaError(.fileReadCorruptFile)
                 }
             } else {
-                print("This attachment type are not supported yet")
+                url = try await item.loadItem(ofClass: NSURL.self) as URL
+            }
+            guard url.isFileURL, url.path.hasPrefix("/") else { throw CocoaError(.fileReadUnsupportedScheme) }
+            urls.append(url)
+        }
+        // Launch Services may split mixed file types. Hand over all bookmarks in one document.
+        let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
+        let keys: Set<URLResourceKey> = [.creationDateKey, .isRegularFileKey]
+        let previous = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+        for item in previous where item.pathExtension == "localrelayjob" {
+            if let info = try? item.resourceValues(forKeys: keys), info.isRegularFile == true,
+               let created = info.creationDate, created.timeIntervalSinceNow < -120 {
+                try? FileManager.default.removeItem(at: item)
             }
         }
-        
-        if let text = context.textContent.body {
-            string = text
+        let ticket = folder.appendingPathComponent(UUID().uuidString + ".localrelayjob")
+        let bookmarks = try urls.map { url -> Data in
+            guard try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+                throw CocoaError(.fileReadUnsupportedScheme)
+            }
+            return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
         }
-        
-        if urls.isEmpty && string == nil {
-            context.cancel()
-            return []
+        let payload = try PropertyListEncoder().encode(bookmarks)
+        guard payload.count <= 16 * 1024 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
+        try payload.write(to: ticket, options: .withoutOverwriting)
+        let app = getParentAppURL()
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL == app }) {
+            do {
+                _ = try await NSWorkspace.shared.open([ticket], withApplicationAt: app, configuration: config)
+                context.completeRequest(returningItems: [], completionHandler: nil)
+            } catch {
+                try? FileManager.default.removeItem(at: ticket)
+                throw error
+            }
+            return
         }
-        
-        /// - SeeAlso: [``Shared/createBookmarkForFile(at:)``](x-source-tag://create-bookmark-func)
-        let bookmarks: [Data] = urls.compactMap { createBookmarkForFile(at: $0) }
-        
-        // Hand the items over to the main app, which is launched if it is not running.
-        /// - SeeAlso: [``Shared/ShareHandoff``](x-source-tag://share-handoff)
-        let handoff = ShareHandoff(files: bookmarks, strings: string.map { [$0] } ?? [])
-        let handoffURL = try handoff.write()
-        
-        // Wait until Launch Services has handed the file over. `ExtensionController` completes the request
-        // when this method returns, and the extension may be ended right after that.
-        await open(handoffURL, withAppAt: getParentAppURL())
-        
-        return []
+
+        // A cold launch can re-register the extension and invalidate an open ShareKit session.
+        config.hides = true
+        context.completeRequest(returningItems: []) { expired in
+            guard !expired else { return }
+            let submitted = DispatchSemaphore(value: 0)
+            NSWorkspace.shared.open([ticket], withApplicationAt: app, configuration: config) { _, error in
+                if let error = error {
+                    NSLog("LocalRelay share launch failed (%ld)", (error as NSError).code)
+                    try? FileManager.default.removeItem(at: ticket)
+                }
+                submitted.signal()
+            }
+            // Keep the extension's background task alive until Launch Services has accepted the job.
+            _ = submitted.wait(timeout: .now() + 5)
+        }
     }
 }

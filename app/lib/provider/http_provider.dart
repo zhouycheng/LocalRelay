@@ -6,6 +6,11 @@ class HttpClientCollection {
   final String _privateKey;
   final String _certificate;
 
+  // Keep the bound peer's connection pool across probes and transfers.
+  String? _key;
+  RsHttpClient? _client;
+  RsHttpClient? _probe;
+
   /// A client that accepts any valid peer certificate.
   ///
   /// Only for discovery, where the certificate of the peer is not known yet
@@ -31,11 +36,27 @@ class HttpClientCollection {
   /// Connection setup (TCP connect and TLS handshake) is limited to 5 seconds;
   /// the request itself, e.g. waiting for the receiver to accept, is not.
   RsHttpClient pinnedTo(String fingerprint) {
-    return createClient(
+    if (_key == fingerprint) return _client!;
+    final client = createClient(
       privateKey: _privateKey,
       cert: _certificate,
       version: LsHttpClientVersion.v2,
       expectedFingerprint: fingerprint,
+    );
+    _probe = null;
+    _key = fingerprint;
+    return _client = client;
+  }
+
+  // Limit the native request itself so a timed-out probe releases its socket.
+  RsHttpClient probeFor(String fingerprint) {
+    pinnedTo(fingerprint);
+    return _probe ??= createClient(
+      privateKey: _privateKey,
+      cert: _certificate,
+      version: LsHttpClientVersion.v2,
+      expectedFingerprint: fingerprint,
+      timeoutMs: 2000,
     );
   }
 }

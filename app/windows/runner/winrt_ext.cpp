@@ -46,14 +46,6 @@ winrt::hstring GetSharedMedia() {
   auto op = share_target_args.ShareOperation();
   auto data = op.Data();
   JsonObject json;
-  if (data.Contains(StandardDataFormats::Text())) {
-    auto text = data.GetTextAsync().get();
-    json.SetNamedValue(L"content", JsonValue::CreateStringValue(text));
-  }
-  if (data.Contains(StandardDataFormats::Uri())) {
-    auto uri = data.GetUriAsync().get();
-    json.SetNamedValue(L"content", JsonValue::CreateStringValue(uri.ToString()));
-  }
   if (data.Contains(StandardDataFormats::StorageItems())) {
     JsonArray attachments;
     auto storage_items = data.GetStorageItemsAsync().get();
@@ -65,5 +57,6 @@ winrt::hstring GetSharedMedia() {
     }
     json.SetNamedValue(L"attachments", attachments);
   }
+  op.ReportCompleted();
   return json.Stringify();
 }

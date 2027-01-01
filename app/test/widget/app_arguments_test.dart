@@ -1,94 +1,93 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:localsend_app/pages/home_page.dart';
-import 'package:localsend_app/pages/home_page_controller.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/provider/app_arguments_provider.dart';
-import 'package:localsend_app/widget/dialogs/loading_dialog.dart';
+import 'package:localsend_app/provider/favorites_provider.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
+import 'package:localsend_app/relay/relay.dart';
+import 'package:localsend_app/relay/routes.dart';
+import 'package:localsend_isolates/model/file_type.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
-class _SlowDirectory extends Fake implements Directory {
-  final entries = StreamController<FileSystemEntity>();
+class _Prefs extends Fake implements PersistenceService {}
 
+class _Relay extends Relay {
   @override
-  bool existsSync() => true;
-
-  @override
-  Stream<FileSystemEntity> list({bool recursive = false, bool followLinks = true}) => entries.stream;
+  Routes init() => const Routes(primary: 'mac');
 }
 
 void main() {
   late RefenaContainer ref;
-
   Future<void> mount(WidgetTester tester) async {
-    ref = RefenaContainer();
+    for (final channel in [nativeRelay, const MethodChannel('main-delegate-channel')]) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => null);
+    }
+    ref = RefenaContainer(
+      overrides: [
+        relayProvider.overrideWithNotifier((_) => _Relay()),
+        favoritesProvider.overrideWithInitialState(
+          notifier: (_) => FavoritesService(_Prefs()),
+          initialState: [
+            for (final name in ['mac', 'pc']) FavoriteDevice(id: name, alias: name, ip: '', port: 1, fingerprint: name),
+          ],
+        ),
+      ],
+    );
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: ref.read(navigationProvider).key,
-        home: PageView(
-          controller: ref.read(homePageControllerProvider).controller,
-          children: const [Text('Receive'), Text('Send'), Text('Settings')],
-        ),
+        home: const Scaffold(body: Text('绑定设备')),
       ),
     );
   }
 
-  Future<void> importDirectory(_SlowDirectory directory) {
-    return IOOverrides.runZoned(
-      () => ref.global.dispatchAsync(HandleAppStartArgumentsAction(args: ['slow-directory'])),
-      createDirectory: (_) => directory,
-    );
-  }
-
-  testWidgets('shows progress for a slow file handoff, then selects the Send tab', (tester) async {
-    await mount(tester);
-    final directory = _SlowDirectory();
-    final loading = importDirectory(directory);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-
-    expect(find.byType(LoadingDialog), findsOneWidget);
-    await directory.entries.close();
-    await loading;
-    await tester.pumpAndSettle();
-    expect(find.byType(LoadingDialog), findsNothing);
-    expect(ref.read(homePageControllerProvider).currentTab, HomeTab.send);
-  });
-
-  testWidgets('a failed handoff removes its progress without dismissing another dialog', (tester) async {
-    await mount(tester);
-    final directory = _SlowDirectory();
-    final result = expectLater(importDirectory(directory), throwsA(isA<FileSystemException>()));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-    expect(find.byType(LoadingDialog), findsOneWidget);
-
-    final navigator = ref.read(navigationProvider).key.currentState!;
-    unawaited(
-      showDialog<void>(
-        context: navigator.context,
-        builder: (_) => const AlertDialog(title: Text('Another dialog')),
-      ),
-    );
-    await tester.pump();
-    directory.entries.addError(const FileSystemException('Directory unavailable'));
-    await directory.entries.close();
-    await result;
-    await tester.pumpAndSettle();
-
-    expect(find.text('Another dialog'), findsOneWidget);
-    expect(find.byType(LoadingDialog, skipOffstage: false), findsNothing);
-    expect(ref.read(homePageControllerProvider).currentTab, HomeTab.receive);
-  });
-
-  testWidgets('a launch without a selection leaves the current tab visible', (tester) async {
+  testWidgets('a hidden launch does not start a transfer', (tester) async {
     await mount(tester);
     await ref.global.dispatchAsync(HandleAppStartArgumentsAction(args: ['--hidden']));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(LoadingDialog), findsNothing);
-    expect(ref.read(homePageControllerProvider).currentTab, HomeTab.receive);
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsNothing);
+    expect(find.text('绑定设备'), findsOneWidget);
+  });
+
+  testWidgets('ambiguous bindings never open a route chooser', (tester) async {
+    await mount(tester);
+    final relay = ref.notifier(relayProvider);
+    final request = relay.share(null, [
+      const CrossFile(
+        name: 'a.png',
+        fileType: FileType.image,
+        size: 1,
+        thumbnail: null,
+        asset: null,
+        path: null,
+        bytes: [1],
+        lastModified: null,
+        lastAccessed: null,
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsNothing);
+    await request;
+    expect(relay.busy, isFalse);
+    expect(find.text('绑定设备'), findsOneWidget);
+  });
+
+  testWidgets('a failed handoff preserves the existing dialog', (tester) async {
+    await mount(tester);
+    final navigator = ref.read(navigationProvider).key.currentState!;
+    final dialog = showDialog<void>(
+      context: navigator.overlay!.context,
+      builder: (_) => const AlertDialog(title: Text('已有对话框')),
+    );
+    await tester.pumpAndSettle();
+    await ref.global.dispatchAsync(HandleAppStartArgumentsAction(args: ['--share', '{']));
+    expect(find.text('已有对话框'), findsOneWidget);
+    expect(ref.notifier(relayProvider).busy, isFalse);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    await dialog;
   });
 }

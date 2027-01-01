@@ -645,6 +645,7 @@ async fn test_upload_retry_reuses_the_same_path() {
     )
     .await;
     assert_status(result, 422);
+    assert_eq!(std::fs::read_dir(&save_dir).unwrap().count(), 0);
 
     upload_bytes(
         &client,
@@ -657,7 +658,7 @@ async fn test_upload_retry_reuses_the_same_path() {
     .await
     .unwrap();
 
-    // The corrupted attempt has been overwritten, not kept as a second file.
+    // Only the verified upload is published.
     let mut entries = tokio::fs::read_dir(&save_dir).await.unwrap();
     let mut file_names = Vec::new();
     while let Some(entry) = entries.next_entry().await.unwrap() {

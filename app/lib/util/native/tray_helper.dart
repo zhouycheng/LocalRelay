@@ -61,14 +61,14 @@ Future<void> initTray() async {
     // No Linux implementation for setToolTip available as of tray_manager 0.2.2
     // https://pub.dev/packages/tray_manager#api
     if (!checkPlatform([TargetPlatform.linux])) {
-      await tm.trayManager.setToolTip(t.appName);
+      await tm.trayManager.setToolTip('LocalRelay');
     }
   } catch (e) {
     _logger.warning('Failed to init tray', e);
   }
 }
 
-Future<void> hideToTray() async {
+Future<void> hideToTray({bool initializing = false}) async {
   await windowManager.hide();
   if (checkPlatform([TargetPlatform.macOS])) {
     // This will crash on Windows
@@ -76,6 +76,7 @@ Future<void> hideToTray() async {
     await windowManager.setSkipTaskbar(true);
   }
 
+  if (initializing) return;
   // Disable animations
   try {
     RefenaScope.defaultRef.notifier(sleepProvider).setState((_) => true);
@@ -84,7 +85,8 @@ Future<void> hideToTray() async {
   }
 }
 
-Future<void> showFromTray() async {
+Future<void> showFromTray({bool initializing = false}) async {
+  if (checkPlatform([TargetPlatform.macOS])) await windowManager.setOpacity(1);
   await windowManager.show();
   await windowManager.focus();
   if (checkPlatform([TargetPlatform.macOS])) {
@@ -93,6 +95,7 @@ Future<void> showFromTray() async {
     await windowManager.setSkipTaskbar(false);
   }
 
+  if (initializing) return;
   // Enable animations
   try {
     RefenaScope.defaultRef.notifier(sleepProvider).setState((_) => false);

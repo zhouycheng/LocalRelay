@@ -50,7 +50,12 @@ Future<String?> getDownloadsDirectoryAndroid() async {
 }
 
 Future<bool> getSystemAnimationsStatusAndroid() async {
-  return await _methodChannel.invokeMethod('isAnimationsEnabled') ?? true;
+  try {
+    return await _methodChannel.invokeMethod('isAnimationsEnabled') ?? true;
+  } on MissingPluginException {
+    // A cold share has no activity to query.
+    return true;
+  }
 }
 
 /// Requests the "Nearby devices" permission gating local network access on Android 17+.
@@ -71,16 +76,6 @@ Future<void> openContentUri({
   await _methodChannel.invokeMethod('openContentUri', {
     'uri': uri,
   });
-}
-
-/// Tells MainActivity that the Dart side is now subscribed to the share_handler media stream,
-/// so share intents that were held back during app start can be replayed.
-Future<void> flushPendingShareIntentsAndroid() async {
-  try {
-    await _methodChannel.invokeMethod('shareIntentReady');
-  } catch (e) {
-    _logger.warning('Could not flush pending share intents', e);
-  }
 }
 
 Future<void> openGallery() async {

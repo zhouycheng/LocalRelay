@@ -1,50 +1,55 @@
-import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:localsend_app/pages/home_page.dart';
-import 'package:localsend_app/pages/home_page_controller.dart';
-import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
-import 'package:localsend_app/widget/dialogs/loading_dialog.dart';
-import 'package:refena_flutter/addons.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/relay/relay.dart';
+import 'package:localsend_app/relay/routes.dart';
+import 'package:localsend_app/util/native/cross_file_converters.dart';
+import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:share_handler/share_handler.dart';
 
-/// Contains the arguments with which the app was started.
-final appArgumentsProvider = Provider(
-  (ref) => <String>[],
-  debugLabel: 'appArgumentsProvider',
-);
+final appArgumentsProvider = Provider((ref) => <String>[], debugLabel: 'appArgumentsProvider');
 
 class HandleAppStartArgumentsAction extends AsyncGlobalAction {
   final List<String> args;
-
-  HandleAppStartArgumentsAction({required this.args});
+  final SharedMedia? media;
+  HandleAppStartArgumentsAction({this.args = const [], this.media});
 
   @override
   Future<void> reduce() async {
-    if (args.isEmpty) {
-      return;
+    if (args.isEmpty && media == null) return;
+    final files = <CrossFile>[];
+    final action = media == null ? ShareAction.parse(args.firstOrNull) : null;
+    Future<void> attachments(SharedMedia payload) async {
+      for (final item in payload.attachments ?? <SharedAttachment>[]) {
+        if (item == null) throw const FormatException();
+        files.add(await CrossFileConverters.convertSharedAttachment(item));
+      }
     }
 
-    DialogRoute<void>? progress;
-    final timer = Timer(const Duration(milliseconds: 300), () {
-      final navigator = ref.read(navigationProvider).key.currentState;
-      if (navigator != null) {
-        final route = DialogRoute<void>(context: navigator.context, builder: (_) => const LoadingDialog(), barrierDismissible: false);
-        progress = route;
-        unawaited(navigator.push(route));
-      }
-    });
     try {
-      final filesAdded = await ref.redux(selectedSendingFilesProvider).dispatchAsyncTakeResult(LoadSelectionFromArgsAction(args));
-      if (filesAdded) {
-        ref.redux(homePageControllerProvider).dispatch(ChangeTabAction(HomeTab.send));
+      if (media != null) {
+        await attachments(media!);
+      } else if (args.first == '--share' && args.length == 2) {
+        await attachments(SharedMedia.decode(jsonDecode(args.last)));
+      } else {
+        final paths = args.skip(action == null ? 0 : 1).where((path) => !path.startsWith('-')).toList();
+        if (Platform.isMacOS && paths.isNotEmpty) {
+          await ref.notifier(relayProvider).share(action, files, paths: paths);
+          return;
+        }
+        for (final path in paths) {
+          files.add(await CrossFileConverters.convertFile(File(path)));
+        }
+        if (files.isEmpty) return;
       }
-    } finally {
-      timer.cancel();
-      final route = progress;
-      if (route != null && route.isActive) {
-        route.navigator!.removeRoute(route);
-      }
+    } catch (_) {
+      Logger('Share').warning('Could not read the shared files.');
+      await notifyRelay('发送失败，文件读取权限已失效或文件不可用');
+      return;
     }
+    Logger('Share').info('Starting ${action?.name ?? "chooser"} for ${files.length} files.');
+    await ref.notifier(relayProvider).share(action, files);
   }
 }

@@ -103,6 +103,16 @@ Future<CreatedFileAndroid> createFileAndroid({
   );
 }
 
+Future<String> copyCachedFileAndroid({required String parentUri, required String fileName, required String cachedPath}) async {
+  final uri = await _methodChannel.invokeMethod<String>('createFile', {
+    'parentUri': parentUri,
+    'fileName': fileName,
+    'cachedPath': cachedPath,
+  });
+  if (uri == null) throw StateError('Android could not save the cached file');
+  return uri;
+}
+
 /// Opens an existing document created by [createFileAndroid] for writing and
 /// discards its current content.
 ///

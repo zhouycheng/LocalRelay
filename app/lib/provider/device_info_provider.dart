@@ -31,6 +31,7 @@ final deviceInfoProvider = ViewProvider<DeviceInfoResult>(
 
 final deviceFullInfoProvider = ViewProvider((ref) {
   final networkInfo = ref.watch(localIpProvider);
+  final (port, alias) = ref.watch(settingsProvider.select((s) => (s.port, s.alias)));
   final serverState = ref.watch(serverProvider);
   final rawInfo = ref.watch(deviceInfoProvider);
   final securityContext = ref.read(securityProvider);
@@ -38,8 +39,8 @@ final deviceFullInfoProvider = ViewProvider((ref) {
     signalingId: null,
     ip: networkInfo.localIps.firstOrNull ?? '-',
     version: protocolVersion,
-    port: serverState?.port ?? -1,
-    alias: serverState?.alias ?? '-',
+    port: serverState?.port ?? port,
+    alias: serverState?.alias ?? alias,
     https: serverState?.https ?? true,
     fingerprint: securityContext.certificateHash,
     deviceModel: rawInfo.deviceModel,

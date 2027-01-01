@@ -198,7 +198,7 @@ void main() {
       ),
     );
     final persistence = MockPersistenceService();
-    when(persistence.getFavorites()).thenReturn(favorites);
+    when(persistence.getFavorites()).thenReturn([favorites.first]);
     final settings = _Settings();
     final client = _UnavailableClient();
 

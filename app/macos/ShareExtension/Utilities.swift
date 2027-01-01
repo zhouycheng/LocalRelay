@@ -80,62 +80,28 @@ class ExtensionController: NSViewController {
     }
     
     override func loadView() {
-        // The share service lays out the extension's view even though nothing is shown, and raises an
-        // exception that ends the extension if there is none.
-        view = NSView(frame: .zero)
-        Task { @MainActor in // Not sure if this is needed, but added just in case.
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    private var started = false
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // ShareKit defers completion while its remote view is still opening.
+        guard !started, let context = extensionContext else { return }
+        started = true
+        Task { @MainActor in
             do {
-                extensionContext!.completeRequest(
-                    returningItems: try await run(extensionContext!),
-                    completionHandler: nil
-                )
+                try await run(context)
             } catch {
-                extensionContext!.cancelRequest(withError: error)
+                context.cancelRequest(withError: error)
             }
         }
     }
     
-    func run(_ context: NSExtensionContext) async throws -> [NSExtensionItem] { [] }
+    func run(_ context: NSExtensionContext) async throws { throw CocoaError(.featureUnsupported) }
 }
 
 extension NSItemProvider: @unchecked Sendable {}
-
-/// Opens a file with the given app. The app is launched if it is not running.
-///
-/// Returns when Launch Services has handed the file to the app, or after `timeout` seconds. The extension can be
-/// ended as soon as it completes its request, so it has to wait: an open that is still in flight is lost then.
-func open(_ fileURL: URL, withAppAt appURL: URL, timeout: TimeInterval = 3) async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        let once = ResumeOnce(continuation)
-        NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if let error {
-                print("Error opening \(fileURL) with the application: \(error.localizedDescription)")
-            }
-            once.resume()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-            once.resume()
-        }
-    }
-}
-
-/// Resumes a continuation exactly once, whichever caller comes first.
-private final class ResumeOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    init(_ continuation: CheckedContinuation<Void, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume() {
-        lock.lock()
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume()
-    }
-}
 
 /// Peel off 3 directory levels to get the containing app URL from the app extension
 /// MY_APP.app/Contents/PlugIns/MY_APP_EXTENSION.appex

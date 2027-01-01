@@ -39,29 +39,25 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
-    /// share_handler drops share intents arriving via onNewIntent while the Dart side
-    /// is not subscribed to its media stream yet, which happens when this singleTask
-    /// activity is relaunched into an existing task while the app is still starting.
-    /// Hold such intents back until Dart reports readiness ("shareIntentReady"), then
-    /// replay them through the regular plugin path.
-    private val pendingShareIntents = mutableListOf<Intent>()
-    private var shareIntentReady = false
+    override fun provideFlutterEngine(context: Context) = RelayEngine.get(context)
+    override fun shouldDestroyEngineWithHost() = false
 
-    override fun onNewIntent(intent: Intent) {
-        if (!shareIntentReady && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
-            pendingShareIntents.add(intent)
-            return
-        }
-        super.onNewIntent(intent)
+    override fun onStart() {
+        super.onStart()
+        if(cameraTarget()!=null) runCatching { watchCamera(true) }.onFailure { relayResult("直传启动失败") }
     }
 
-    private fun onShareIntentReady() {
-        shareIntentReady = true
-        val pending = pendingShareIntents.toList()
-        pendingShareIntents.clear()
-        for (intent in pending) {
-            super.onNewIntent(intent)
+    override fun onDestroy() {
+        if (isFinishing) {
+            RelayEngine.detach()
+            stopService(Intent(this, ReceiveService::class.java))
         }
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        if (intent.action == Intent.ACTION_MAIN) RelayEngine.command("open")
+        super.onNewIntent(intent)
     }
 
     // Overriding the static methods we need from the Java class, as described
@@ -78,6 +74,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        RelayEngine.attach()
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL
@@ -115,11 +112,6 @@ class MainActivity : FlutterActivity() {
 
                 "openGallery" -> {
                     openGallery()
-                    result.success(null)
-                }
-
-                "shareIntentReady" -> {
-                    onShareIntentReady()
                     result.success(null)
                 }
 
@@ -259,6 +251,26 @@ class MainActivity : FlutterActivity() {
                 DocumentsContract.createDocument(contentResolver, parentDocumentUri, mimeType, fileName)
             if (documentUri == null) {
                 result.error("CREATE_FAILED", "Could not create $fileName in $parentUriString", null)
+                return
+            }
+
+            val cachedPath = call.argument<String>("cachedPath")
+            if (cachedPath != null) {
+                Thread {
+                    try {
+                        val source = File(cachedPath).canonicalFile
+                        require(source.parentFile == File(cacheDir, "relay-incoming").canonicalFile)
+                        source.inputStream().use { input ->
+                            requireNotNull(contentResolver.openOutputStream(documentUri, "wt")).use { output ->
+                                check(input.copyTo(output) == source.length())
+                            }
+                        }
+                        result.success(documentUri.toString())
+                    } catch (e: Exception) {
+                        runCatching { DocumentsContract.deleteDocument(contentResolver, documentUri) }
+                        result.error("COPY_FAILED", "无法保存到所选文件夹", null)
+                    }
+                }.start()
                 return
             }
 

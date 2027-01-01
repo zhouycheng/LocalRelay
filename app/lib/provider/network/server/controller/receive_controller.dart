@@ -1,13 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:io';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
 import 'package:localsend_app/model/state/server/receiving_file.dart';
-import 'package:localsend_app/pages/home_page.dart';
-import 'package:localsend_app/pages/progress_page.dart';
-import 'package:localsend_app/pages/receive_page.dart';
 import 'package:localsend_app/provider/app_arguments_provider.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
@@ -15,18 +13,16 @@ import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
-import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
-import 'package:localsend_app/provider/receive_history_provider.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/security_provider.dart';
-import 'package:localsend_app/provider/selection/selected_receiving_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/relay/relay.dart';
+import 'package:localsend_app/relay/routes.dart';
 import 'package:localsend_app/util/native/directories.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
-import 'package:localsend_app/widget/dialogs/open_file_dialog.dart';
 import 'package:localsend_isolates/isolate.dart';
-import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/file_status.dart';
 import 'package:localsend_isolates/model/file_type.dart';
 import 'package:localsend_isolates/model/session_status.dart';
@@ -34,11 +30,9 @@ import 'package:localsend_isolates/rust/api/server.dart' show SessionEndReasonV2
 import 'package:localsend_isolates/util/rust.dart';
 import 'package:localsend_isolates/util/transfer_notification.dart';
 import 'package:logging/logging.dart';
+import 'package:pasteboard/pasteboard.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:refena_flutter/refena_flutter.dart';
-import 'package:routerino/routerino.dart';
-import 'package:uuid/uuid.dart';
-import 'package:window_manager/window_manager.dart';
 
 final _logger = Logger('ReceiveController');
 
@@ -75,8 +69,16 @@ class ReceiveController {
     }
 
     final settings = server.ref.read(settingsProvider);
-    final destinationDir = settings.destination ?? await getDefaultDestinationDirectory();
-    final cacheDir = await getCacheDirectory();
+    final String destinationDir;
+    final String cacheDir;
+    try {
+      destinationDir = settings.destination ?? await getDefaultDestinationDirectory();
+      cacheDir = await getCacheDirectory();
+    } catch (_) {
+      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
+      await notifyRelay('下载目录不可用，请检查存储权限');
+      return;
+    }
     final sessionId = event.sessionId;
     final files = {
       for (final entry in event.files.entries) entry.key: entry.value.toDart(),
@@ -91,6 +93,27 @@ class ReceiveController {
         ? null
         : server.ref.read(favoritesProvider).firstWhereOrNull((e) => e.fingerprint == senderFingerprint);
 
+    final one = files.length == 1 ? files.values.first : null;
+    final verify = one != null && one.id.startsWith('lr2-') && one.preview == 'LocalRelay/verify';
+    if (!server.getState().https ||
+        senderFavorite == null ||
+        files.isEmpty ||
+        files.values.any(
+          (f) => !safeName(f.fileName) || f.size < 0 || (f.preview != null && !verify) || !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(f.hash ?? ''),
+        )) {
+      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
+      return;
+    }
+    final space = await availableBytes(destinationDir);
+    if (!fitsStorage(files.values.map((f) => f.size), space)) {
+      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
+      await notifyRelay('接收失败，下载目录空间不足');
+      return;
+    }
+    if (server.getStateOrNull() == null || !server.ref.read(favoritesProvider).any((d) => d.id == senderFavorite.id)) {
+      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
+      return;
+    }
     _logger.info('Session Id: $sessionId');
     _logger.info('Destination Directory: $destinationDir');
 
@@ -99,8 +122,8 @@ class ReceiveController {
         session: ReceiveSessionState(
           sessionId: sessionId,
           status: SessionStatus.waiting,
-          sender: event.info.toDevice(event.ip, withChannel: false).copyWith(fingerprint: senderFingerprint ?? ''),
-          senderAlias: senderFavorite?.alias ?? event.info.alias,
+          sender: event.info.toDevice(event.ip, withChannel: false).copyWith(fingerprint: senderFavorite.fingerprint),
+          senderAlias: senderFavorite.alias,
           files: {
             for (final file in files.values)
               file.id: ReceivingFile(
@@ -116,7 +139,7 @@ class ReceiveController {
           endTime: null,
           destinationDirectory: destinationDir,
           cacheDirectory: cacheDir,
-          saveToGallery: checkPlatformWithGallery() && settings.saveToGallery && files.values.every((f) => !f.fileName.contains('/')),
+          saveToGallery: checkPlatformWithGallery() && settings.saveToGallery,
           createdDirectories: {},
         ),
       ),
@@ -129,110 +152,24 @@ class ReceiveController {
           statuses: {for (final file in files.values) file.id: FileStatus.queue},
         );
 
-    bool quickSave = settings.quickSave && server.getState().session?.isMessageRequest != true;
-    final quickSaveFromFavorites = settings.quickSaveFromFavorites && server.getState().session?.isMessageRequest != true;
-    if (quickSaveFromFavorites && senderFavorite != null) {
-      quickSave = true;
-    }
-    if (server.getState().webUpload && settings.receiveViaLinkAutoAccept && server.getState().session?.isMessageRequest != true) {
-      // The upload page (receive via link) is being served and requests should be accepted automatically.
-      quickSave = true;
-    }
-
-    if (quickSave) {
-      // Push before accepting: the permission request in [acceptFileRequest] may block for a while.
-      // ignore: use_build_context_synchronously, unawaited_futures
-      Routerino.context.pushImmediately(
-        () => ProgressPage(
-          showAppBar: false,
-          closeSessionOnClose: true,
-          sessionId: sessionId,
-        ),
-      );
-
-      // accept all files
-      await acceptFileRequest({
-        for (final f in files.values) f.id: f.fileName,
-      });
+    if (one != null && RegExp(r'^lr[12]-[0-9a-f-]{36}$').hasMatch(one.id)) {
+      final receipt = server.ref.read(persistenceProvider).receipt('${senderFavorite.id}:${one.id.substring(4)}:${one.hash}');
+      switch (retryDecision(verify: verify, saved: receipt)) {
+        case RetryDecision.acknowledge:
+          // An empty selection answers 204 without creating another upload.
+          await acceptFileRequest({});
+          return;
+        case RetryDecision.reject:
+          declineFileRequest();
+          return;
+        case RetryDecision.upload:
+          break;
+      }
+    } else if (verify) {
+      declineFileRequest();
       return;
     }
-
-    if (checkPlatformHasTray() && (await windowManager.isMinimized() || !(await windowManager.isVisible()) || !(await windowManager.isFocused()))) {
-      await showFromTray();
-    }
-
-    final message = server.getState().session?.message;
-    if (message != null) {
-      // Message already received
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: const Uuid().v4(),
-              fileName: message,
-              fileType: FileType.text,
-              path: null,
-              savedToGallery: false,
-              isMessage: true,
-              fileSize: utf8.encode(message).length,
-              senderAlias: server.getState().session!.senderAlias,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
-    }
-
-    final receiveProvider = ViewProvider((ref) {
-      // No select: comparing the selected session runs the dart_mappable deep equality
-      // over the whole files map on every state change.
-      final session = ref.watch(serverProvider)?.session;
-      return ReceivePageVm(
-        status: session?.status,
-        sender: session?.sender ?? Device.empty,
-        // An anonymous sender (empty fingerprint) has nothing to verify.
-        showSenderInfo: session == null || session.sender.fingerprint.isNotEmpty,
-        files: session?.files.values.map((f) => f.file).toList() ?? [],
-        message: message,
-        onAccept: () async {
-          if (message != null) {
-            // accept nothing
-            await ref.notifier(serverProvider).acceptFileRequest({});
-            return;
-          }
-
-          final sessionId = ref.read(serverProvider)?.session?.sessionId;
-          if (sessionId == null) {
-            return;
-          }
-
-          final selectedFiles = ref.read(selectedReceivingFilesProvider);
-
-          // Push before accepting: the permission request in [acceptFileRequest] may block for a while.
-          unawaited(
-            Routerino.context.pushAndRemoveUntilImmediately(
-              removeUntil: ReceivePage,
-              builder: () => ProgressPage(
-                showAppBar: false,
-                closeSessionOnClose: true,
-                sessionId: sessionId,
-              ),
-            ),
-          );
-
-          await ref.notifier(serverProvider).acceptFileRequest(selectedFiles);
-        },
-        onDecline: () {
-          ref.notifier(serverProvider).declineFileRequest();
-        },
-        onClose: () {
-          ref.notifier(serverProvider).closeSession();
-        },
-      );
-    });
-
-    server.ref.notifier(selectedReceivingFilesProvider).setFiles(files.values.toList());
-
-    // ignore: use_build_context_synchronously, unawaited_futures
-    Routerino.context.push(() => ReceivePage(receiveProvider));
+    await acceptFileRequest({for (final f in files.values) f.id: f.fileName});
   }
 
   /// An accepted file started being uploaded.
@@ -337,6 +274,17 @@ class ReceiveController {
     final fileType = receivingFile.file.fileType;
     final filePath = event.path;
     final error = event.error;
+    if (RegExp(r'^lr[12]-[0-9a-f-]{36}$').hasMatch(fileId)) {
+      final peer = server.ref.read(favoritesProvider).where((d) => d.fingerprint == receiveState.sender.fingerprint).firstOrNull;
+      if (peer != null) {
+        unawaited(
+          server.ref
+              .read(persistenceProvider)
+              .recordReceipt('${peer.id}:${fileId.substring(4)}:${receivingFile.file.hash}', error == null)
+              .catchError((Object _) => false),
+        );
+      }
+    }
 
     if (error == null) {
       server.ref.notifier(fileTransferProvider).setStatus(sessionId: event.sessionId, fileId: fileId, status: FileStatus.finished);
@@ -350,23 +298,6 @@ class ReceiveController {
           ),
         ),
       );
-
-      // Track it in history
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: fileId,
-              fileName: receivingFile.desiredName!,
-              fileType: fileType,
-              path: filePath,
-              savedToGallery: event.savedToGallery,
-              isMessage: false,
-              fileSize: receivingFile.file.size,
-              senderAlias: receiveState.senderAlias,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
     } else {
       server.ref.notifier(fileTransferProvider).setStatus(sessionId: event.sessionId, fileId: fileId, status: FileStatus.failed);
       server.setState(
@@ -390,7 +321,7 @@ class ReceiveController {
         );
 
     final session = server.getStateOrNull()?.session;
-    if (session == null) {
+    if (session == null || session.sessionId != event.sessionId) {
       return;
     }
 
@@ -410,38 +341,49 @@ class ReceiveController {
           ),
         ),
       );
-      final settings = server.ref.read(settingsProvider);
-      // Only auto-close fully successful sessions: a failed file may still be
-      // retried by the sender (e.g. after a checksum mismatch), which requires
-      // the session to stay open.
-      bool quickSave = settings.quickSave && !hasError && server.getState().session?.isMessageRequest != true;
-      final quickSaveFromFavorites = settings.quickSaveFromFavorites && !hasError && server.getState().session?.isMessageRequest != true;
-      if (quickSaveFromFavorites && session.sender.fingerprint.isNotEmpty) {
-        final bool isFavorite = server.ref.read(favoritesProvider).any((e) => e.fingerprint == session.sender.fingerprint);
-        if (isFavorite) {
-          quickSave = true;
-        }
+      final files = session.files.entries.toList();
+      final saved = [
+        for (final f in files) server.ref.read(fileTransferProvider).getStatus(sessionId: session.sessionId, fileId: f.key) == FileStatus.finished,
+      ];
+      final count = saved.where((v) => v).length;
+      String location(ReceivingFile file) {
+        if (!checkPlatformWithGallery()) return '已保存';
+        if (file.savedToGallery) return Platform.isAndroid ? '相册 / LocalRelay' : '相册';
+        return session.destinationDirectory.startsWith('content://')
+            ? Uri.decodeComponent(session.destinationDirectory.split('/').last)
+            : session.destinationDirectory;
       }
-      if (quickSave) {
-        // close the session **after** the response has been sent
-        Future.delayed(Duration.zero, () {
-          closeSession();
-          _logger.info('Closing session');
 
-          // ignore: use_build_context_synchronously, discarded_futures
-          Routerino.context.pushRootImmediately(() => const HomePage(initialTab: HomeTab.receive, appStart: false));
-
-          // open the dialog to open file instantly
-          if (filePath != null && filePath.isNotEmpty) {
-            // ignore: discarded_futures
-            OpenFileDialog.open(
-              Routerino.context, // ignore: use_build_context_synchronously
-              filePath: filePath,
-              fileType: fileType,
-              openGallery: event.savedToGallery,
-            );
+      final history = server.ref
+          .notifier(sentProvider)
+          .add(
+            hasError ? '保存失败 · $count/${files.length}' : '已保存',
+            [for (final (i, f) in files.indexed) '${saved[i] ? location(f.value) : "失败"} · ${f.value.desiredName ?? f.value.file.fileName}'],
+            id: session.sessionId,
+            peer: session.senderAlias,
+            incoming: true,
+            items: {for (final (i, f) in files.indexed) '$i/${f.value.desiredName ?? f.value.file.fileName}': f.value.file.size},
+            results: [
+              {'alias': session.senderAlias, 'saved': saved},
+            ],
+          );
+      closeSession();
+      await history;
+      if (!hasError) {
+        await notifyRelay('已收到 ${session.senderAlias} 的 ${session.files.length} 个文件');
+        if ((Platform.isMacOS || Platform.isWindows) &&
+            session.files.length == 1 &&
+            fileType == FileType.image &&
+            filePath != null &&
+            server.ref.read(relayProvider).copyImage) {
+          try {
+            await Pasteboard.writeImage(await File(filePath).readAsBytes());
+          } catch (_) {
+            await notifyRelay('图片已保存，复制到剪贴板失败');
           }
-        });
+        }
+      } else {
+        await notifyRelay('接收失败，请检查可用空间与文件权限');
       }
       _logger.info('Received all files.');
     }
@@ -504,14 +446,10 @@ class ReceiveController {
       return;
     }
 
-    // ignore: discarded_futures
-    showFromTray().catchError((e) {
-      // don't wait for it
-      _logger.severe('Failed to show from tray', e);
-    });
-
     final args = event.args;
+    _logger.info('Received ${args.length} launch arguments from another instance.');
     if (args.isEmpty) {
+      unawaited(showFromTray());
       return;
     }
 
@@ -569,11 +507,11 @@ class ReceiveController {
           },
         );
 
-    // The storage permission only exists below Android 13 (scoped storage): newer versions
+    // The storage permission only exists below Android 11 (scoped storage): newer versions
     // auto-deny the request, but the round trip through the system permission activity
     // still blocks the UI noticeably.
     final androidSdkInt = server.ref.read(deviceInfoProvider).androidSdkInt;
-    if (checkPlatform([TargetPlatform.android]) && androidSdkInt != null && androidSdkInt < 33) {
+    if (checkPlatform([TargetPlatform.android]) && androidSdkInt != null && androidSdkInt < 30) {
       try {
         final result = await Permission.storage.request();
         _logger.info('storage permission: $result');
@@ -700,12 +638,6 @@ void _cancelBySender(ServerUtils server) {
   }
 
   TransferNotification.stop(receiveSession.sessionId);
-
-  if (receiveSession.status == SessionStatus.waiting) {
-    // received cancel during accept/decline
-    // pop just in case if user is in [ReceiveOptionsPage]
-    Routerino.context.popUntil(ReceivePage);
-  }
 
   server.setState(
     (oldState) => oldState?.copyWith(

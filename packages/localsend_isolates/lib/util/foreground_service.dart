@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:localsend_isolates/util/future_queue.dart';
@@ -13,6 +15,20 @@ const _updateInterval = Duration(milliseconds: 500);
 
 /// An Android foreground service that keeps the app process alive.
 class ForegroundService {
+  static void onCancelTransfers(VoidCallback cancel) {
+    FlutterForegroundTask.initCommunicationPort();
+    FlutterForegroundTask.addTaskDataCallback((data) {
+      if (data == 'cancel-transfers') cancel();
+    });
+  }
+
+  // Keep the activity visible until Android has accepted the service.
+  static Future<bool> get started {
+    final result = Completer<bool>();
+    _queue.add(() async => result.complete(_running));
+    return result.future;
+  }
+
   ForegroundService._();
 
   /// Start, update and stop must not overlap, otherwise they would read a [_running] flag that
@@ -70,6 +86,8 @@ class ForegroundService {
 
       final result = await FlutterForegroundTask.startService(
         serviceId: _serviceId,
+        notificationButtons: const [NotificationButton(id: 'cancel-transfers', text: '取消全部传输')],
+        callback: _transferActions,
         serviceTypes: const [ForegroundServiceTypes.dataSync],
         notificationTitle: title,
         notificationText: text,
@@ -188,4 +206,21 @@ class ForegroundService {
       _logger.warning('Could not request the notification permission', e);
     }
   }
+}
+
+@pragma('vm:entry-point')
+void _transferActions() => FlutterForegroundTask.setTaskHandler(_TransferActions());
+
+class _TransferActions extends TaskHandler {
+  @override
+  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
+
+  @override
+  void onRepeatEvent(DateTime timestamp) {}
+
+  @override
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
+
+  @override
+  void onNotificationButtonPressed(String id) => FlutterForegroundTask.sendDataToMain(id);
 }

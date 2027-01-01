@@ -34,12 +34,12 @@ final _logger = Logger('PersistenceService');
 
 String get _windowsFile {
   final appData = Platform.environment['APPDATA'];
-  return '$appData\\LocalSend\\settings.json';
+  return '$appData\\LocalRelay\\settings.json';
 }
 
 String get _windowsLegacyFile {
   final appData = Platform.environment['APPDATA'];
-  return '$appData\\org.localsend\\localsend_app\\shared_preferences.json';
+  return '$appData\\app.localrelay\\desktop\\shared_preferences.json';
 }
 
 // Version of the storage
@@ -265,6 +265,26 @@ class PersistenceService {
     await _prefs.setStringList(_receiveHistory, historyRaw);
   }
 
+  String? getRelaySettings() => _prefs.getString('relay_routes');
+  Future<bool> setRelaySettings(String value) => _prefs.setString('relay_routes', value);
+  bool? receipt(String key) {
+    final entry = _prefs.getStringList('relay_receipts')?.where((s) => s.endsWith('|$key')).firstOrNull;
+    if (entry == null) return null;
+    return entry.split('|')[1] == 'true';
+  }
+
+  Future<bool> recordReceipt(String key, bool saved) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final old = _prefs.getStringList('relay_receipts') ?? [];
+    return _prefs.setStringList('relay_receipts', [
+      '$now|$saved|$key',
+      ...old.where((s) => !s.endsWith('|$key') && (int.tryParse(s.split('|').first) ?? 0) > now - 600000),
+    ]);
+  }
+
+  List<String> getSentHistory() => _prefs.getStringList('relay_sent') ?? [];
+  Future<bool> setSentHistory(List<String> entries) => _prefs.setStringList('relay_sent', entries);
+
   List<FavoriteDevice> getFavorites() {
     final favoritesRaw = _prefs.getStringList(_favorites) ?? [];
     return favoritesRaw.map((entry) => FavoriteDevice.fromJson(jsonDecode(entry))).toList();
@@ -272,7 +292,7 @@ class PersistenceService {
 
   Future<void> setFavorites(List<FavoriteDevice> entries) async {
     final favoritesRaw = entries.map((entry) => jsonEncode(entry.toJson())).toList();
-    await _prefs.setStringList(_favorites, favoritesRaw);
+    if (!await _prefs.setStringList(_favorites, favoritesRaw)) throw StateError('绑定保存失败');
   }
 
   String getShowToken() {
@@ -341,7 +361,7 @@ class PersistenceService {
   }
 
   int getPort() {
-    return _prefs.getInt(_portKey) ?? defaultPort;
+    return _prefs.getInt(_portKey) ?? 53318;
   }
 
   Future<void> setPort(int port) async {
@@ -433,7 +453,7 @@ class PersistenceService {
   }
 
   bool isSaveToGallery() {
-    return _prefs.getBool(_saveToGallery) ?? true;
+    return _prefs.getBool(_saveToGallery) ?? checkPlatformWithGallery();
   }
 
   Future<void> setSaveToGallery(bool saveToGallery) async {
@@ -486,7 +506,7 @@ class PersistenceService {
   }
 
   bool isMinimizeToTray() {
-    return _prefs.getBool(_minimizeToTray) ?? false;
+    return _prefs.getBool(_minimizeToTray) ?? true;
   }
 
   Future<void> setMinimizeToTray(bool minimizeToTray) async {
