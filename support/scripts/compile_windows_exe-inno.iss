@@ -12,7 +12,7 @@
 #endif
 
 #define MyAppName "LocalRelay"
-#define MyAppVersion "1.19.1"
+#define MyAppVersion "1.20.0"
 #define MyAppPublisher "LocalRelay"
 #define MyAppURL "https://localsend.org"
 #define MyAppExeName "localrelay.exe"

@@ -21,7 +21,7 @@
         xmlns:com2="http://schemas.microsoft.com/appx/manifest/com/windows10/2" 
         xmlns:com3="http://schemas.microsoft.com/appx/manifest/com/windows10/3" 
         IgnorableNamespaces="uap3 desktop">
-  <Identity Name="LocalRelay.App" Version="1.19.1.0"
+  <Identity Name="LocalRelay.App" Version="1.20.0.0"
             Publisher="CN=LocalRelay" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>LocalRelay MSIX Helper</DisplayName>
