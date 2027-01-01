@@ -335,8 +335,21 @@ Future<bool> attachAndroid(Ref ref, VoidCallback show) async {
   final relay = ref.notifier(relayProvider);
   nativeRelay.setMethodCallHandler((call) async {
     switch (call.method) {
+      case 'cameraStatus':
+        relay.cameraStatus.value = call.arguments as String?;
+      case 'cameraNetworkChanged':
+        relay.cameraNetworkChanged();
+      case 'cameraResume':
+        final args = call.arguments as List;
+        if (args[0] == ref.read(relayProvider).camera) relay.window.restore(args[1] as int, args[2] as int, relay.now());
+      case 'photo':
+        relay.photo(call.arguments as List);
       case 'share':
         await ref.global.dispatchAsync(HandleAppStartArgumentsAction(args: (call.arguments as List).cast<String>()));
+      case 'pause':
+        relay.pause ??= Completer<void>();
+      case 'resume':
+        relay.resume();
       case 'cancel':
         relay.cancelSending();
       case 'stop':
@@ -351,5 +364,6 @@ Future<bool> attachAndroid(Ref ref, VoidCallback show) async {
     }
   });
   mounted = await nativeRelay.invokeMethod<bool>('ready') == true;
+  relay.monitor();
   return mounted;
 }

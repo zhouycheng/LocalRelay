@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/relay/relay.dart';
@@ -91,10 +93,14 @@ class ReceiveController {
         ? null
         : server.ref.read(favoritesProvider).firstWhereOrNull((e) => e.fingerprint == senderFingerprint);
 
+    final one = files.length == 1 ? files.values.first : null;
+    final verify = one != null && one.id.startsWith('lr2-') && one.preview == 'LocalRelay/verify';
     if (!server.getState().https ||
         senderFavorite == null ||
         files.isEmpty ||
-        files.values.any((f) => !safeName(f.fileName) || f.size < 0 || f.preview != null || !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(f.hash ?? ''))) {
+        files.values.any(
+          (f) => !safeName(f.fileName) || f.size < 0 || (f.preview != null && !verify) || !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(f.hash ?? ''),
+        )) {
       server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
       return;
     }
@@ -133,7 +139,7 @@ class ReceiveController {
           endTime: null,
           destinationDirectory: destinationDir,
           cacheDirectory: cacheDir,
-          saveToGallery: checkPlatformWithGallery() && settings.saveToGallery && files.values.every((f) => !f.fileName.contains('/')),
+          saveToGallery: checkPlatformWithGallery() && settings.saveToGallery,
           createdDirectories: {},
         ),
       ),
@@ -146,6 +152,23 @@ class ReceiveController {
           statuses: {for (final file in files.values) file.id: FileStatus.queue},
         );
 
+    if (one != null && RegExp(r'^lr[12]-[0-9a-f-]{36}$').hasMatch(one.id)) {
+      final receipt = server.ref.read(persistenceProvider).receipt('${senderFavorite.id}:${one.id.substring(4)}:${one.hash}');
+      switch (retryDecision(verify: verify, saved: receipt)) {
+        case RetryDecision.acknowledge:
+          // An empty selection answers 204 without creating another upload.
+          await acceptFileRequest({});
+          return;
+        case RetryDecision.reject:
+          declineFileRequest();
+          return;
+        case RetryDecision.upload:
+          break;
+      }
+    } else if (verify) {
+      declineFileRequest();
+      return;
+    }
     await acceptFileRequest({for (final f in files.values) f.id: f.fileName});
   }
 
@@ -251,6 +274,17 @@ class ReceiveController {
     final fileType = receivingFile.file.fileType;
     final filePath = event.path;
     final error = event.error;
+    if (RegExp(r'^lr[12]-[0-9a-f-]{36}$').hasMatch(fileId)) {
+      final peer = server.ref.read(favoritesProvider).where((d) => d.fingerprint == receiveState.sender.fingerprint).firstOrNull;
+      if (peer != null) {
+        unawaited(
+          server.ref
+              .read(persistenceProvider)
+              .recordReceipt('${peer.id}:${fileId.substring(4)}:${receivingFile.file.hash}', error == null)
+              .catchError((Object _) => false),
+        );
+      }
+    }
 
     if (error == null) {
       server.ref.notifier(fileTransferProvider).setStatus(sessionId: event.sessionId, fileId: fileId, status: FileStatus.finished);
@@ -312,11 +346,19 @@ class ReceiveController {
         for (final f in files) server.ref.read(fileTransferProvider).getStatus(sessionId: session.sessionId, fileId: f.key) == FileStatus.finished,
       ];
       final count = saved.where((v) => v).length;
+      String location(ReceivingFile file) {
+        if (!checkPlatformWithGallery()) return '已保存';
+        if (file.savedToGallery) return Platform.isAndroid ? '相册 / LocalRelay' : '相册';
+        return session.destinationDirectory.startsWith('content://')
+            ? Uri.decodeComponent(session.destinationDirectory.split('/').last)
+            : session.destinationDirectory;
+      }
+
       final history = server.ref
           .notifier(sentProvider)
           .add(
             hasError ? '保存失败 · $count/${files.length}' : '已保存',
-            [for (final (i, f) in files.indexed) '${saved[i] ? "已保存" : "失败"} · ${f.value.desiredName ?? f.value.file.fileName}'],
+            [for (final (i, f) in files.indexed) '${saved[i] ? location(f.value) : "失败"} · ${f.value.desiredName ?? f.value.file.fileName}'],
             id: session.sessionId,
             peer: session.senderAlias,
             incoming: true,

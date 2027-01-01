@@ -6,6 +6,10 @@ class HttpClientCollection {
   final String _privateKey;
   final String _certificate;
 
+  // Keep the bound peer's connection pool across probes and transfers.
+  (String, int?)? _key;
+  RsHttpClient? _client;
+
   HttpClientCollection({
     required String privateKey,
     required String certificate,
@@ -16,8 +20,7 @@ class HttpClientCollection {
   /// given [fingerprint].
   ///
   /// The check happens during the TLS handshake, so a different peer never
-  /// receives the request. Create one per upload task and reuse it for all
-  /// files of that task, so the connection is kept alive between them.
+  /// receives the request. Reuse the client while the peer and timeout match.
   ///
   /// [timeoutMs] bounds each request. Leave it out for uploads, which may
   /// legitimately run for a long time; set it when the peer is unverified and
@@ -26,13 +29,16 @@ class HttpClientCollection {
   /// Connection setup (TCP connect and TLS handshake) is limited to 5 seconds;
   /// the request itself is only limited by [timeoutMs].
   RsHttpClient pinnedTo(String fingerprint, {int? timeoutMs}) {
-    return createClient(
+    if (_key == (fingerprint, timeoutMs)) return _client!;
+    final client = createClient(
       privateKey: _privateKey,
       cert: _certificate,
       version: LsHttpClientVersion.v2,
       expectedFingerprint: fingerprint,
       timeoutMs: timeoutMs,
     );
+    _key = (fingerprint, timeoutMs);
+    return _client = client;
   }
 }
 

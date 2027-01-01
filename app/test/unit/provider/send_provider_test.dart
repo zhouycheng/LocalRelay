@@ -43,6 +43,15 @@ class _CancellationToken extends Fake implements RsCancellationToken {
 
 class _RustLibApi extends Fake implements RustLibApi {
   @override
+  RsHttpClient crateApiHttpCreateClient({
+    required String privateKey,
+    required String cert,
+    required LsHttpClientVersion version,
+    String? expectedFingerprint,
+    int? timeoutMs,
+  }) => _HttpClient();
+
+  @override
   RsCancellationToken crateApiCancelCreateCancellationToken() => _CancellationToken();
 }
 
@@ -84,6 +93,19 @@ class _HttpClientCollection extends Fake implements HttpClientCollection {
 }
 
 void main() {
+  test('repeated checks share a client only for the same peer', () {
+    final clients = HttpClientCollection(privateKey: '', certificate: '', discovery: _HttpClient());
+    final first = clients.pinnedTo('A');
+    for (var i = 0; i < 20; i++) {
+      expect(clients.pinnedTo('A'), same(first));
+    }
+    final probe = clients.probeFor('A');
+    expect(clients.probeFor('A'), same(probe));
+    expect(clients.pinnedTo('A'), same(first));
+    expect(clients.pinnedTo('B'), isNot(same(first)));
+    expect(clients.probeFor('B'), isNot(same(probe)));
+  });
+
   setUpAll(() {
     RustLib.initMock(api: _RustLibApi());
   });

@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
+import 'package:localsend_app/relay/routes.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 /// This provider stores the list of favorite devices.
@@ -14,7 +16,13 @@ class FavoritesService extends ReduxNotifier<List<FavoriteDevice>> {
   FavoritesService(this._persistence);
 
   @override
-  List<FavoriteDevice> init() => _persistence.getFavorites();
+  List<FavoriteDevice> init() {
+    final list = _persistence.getFavorites();
+    if (list.length <= 1) return list;
+    final route = Routes.fromJson(jsonDecode(_persistence.getRelaySettings() ?? '{}') as Map<String, dynamic>);
+    final id = route.selected(list.map((d) => d.id));
+    return list.where((d) => d.id == id).toList();
+  }
 }
 
 /// Adds a favorite device.
@@ -26,7 +34,6 @@ class AddFavoriteAction extends AsyncReduxAction<FavoritesService, List<Favorite
   @override
   Future<List<FavoriteDevice>> reduce() async {
     final updated = List<FavoriteDevice>.unmodifiable([
-      ...state,
       device,
     ]);
     await notifier._persistence.setFavorites(updated);

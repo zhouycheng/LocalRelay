@@ -42,6 +42,11 @@ class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context) = RelayEngine.get(context)
     override fun shouldDestroyEngineWithHost() = false
 
+    override fun onStart() {
+        super.onStart()
+        if(cameraTarget()!=null) runCatching { watchCamera(true) }.onFailure { relayResult("直传启动失败") }
+    }
+
     override fun onDestroy() {
         if (isFinishing) {
             RelayEngine.detach()
@@ -314,26 +319,6 @@ class MainActivity : FlutterActivity() {
         }
 
         try {
-            val cachedPath = call.argument<String>("cachedPath")
-            if (cachedPath != null) {
-                Thread {
-                    try {
-                        val source = File(cachedPath).canonicalFile
-                        require(source.parentFile == File(cacheDir, "relay-incoming").canonicalFile)
-                        source.inputStream().use { input ->
-                            requireNotNull(contentResolver.openOutputStream(documentUri, "wt")).use { output ->
-                                check(input.copyTo(output) == source.length())
-                            }
-                        }
-                        result.success(documentUri.toString())
-                    } catch (e: Exception) {
-                        runCatching { DocumentsContract.deleteDocument(contentResolver, documentUri) }
-                        result.error("COPY_FAILED", "无法保存到所选文件夹", null)
-                    }
-                }.start()
-                return
-            }
-
             // "wt" is write + truncate. A document provider may ignore the
             // truncation, so the writer additionally shortens the file itself.
             val parcelFileDescriptor = contentResolver.openFileDescriptor(uri, "wt")

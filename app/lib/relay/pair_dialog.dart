@@ -8,6 +8,7 @@ import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/relay/pairing.dart';
+import 'package:localsend_app/relay/relay.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
@@ -32,13 +33,19 @@ class _PairDialogState extends State<PairDialog> {
   Completer<bool>? decision;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (timer != null) return;
     final ref = context.ref;
     final settings = ref.read(settingsProvider);
     session = PairSession(ref.read(securityProvider), settings.alias, settings.port, (peer) async {
       final existing = ref.read(favoritesProvider).where((d) => d.fingerprint == peer.fingerprint).firstOrNull;
       if (existing == null) {
+        final relay = ref.notifier(relayProvider);
+        final old = ref.read(favoritesProvider).firstOrNull;
+        if (old != null) relay.cancelTransfers();
+        await relay.save(ref.read(relayProvider).update(remove: old?.id, photo: '', defaultId: peer.id));
+        if (ref.read(relayProvider).primary != peer.id) throw StateError('无法保存配对');
         await ref.redux(favoritesProvider).dispatchAsync(AddFavoriteAction(peer));
       } else {
         final FavoriteDevice updated = existing.copyWith(ip: peer.ip, port: peer.port);
@@ -148,7 +155,7 @@ class _PairDialogState extends State<PairDialog> {
                 width: 260,
                 height: 260,
                 child: MobileScanner(
-                  errorBuilder: (_, _) => const Center(child: Text('相机不可用，请允许相机权限，或从附近设备发起配对。')),
+                  errorBuilder: (_, _) => const Center(child: Text('相机不可用，请允许相机权限后重新扫码。')),
                   onDetect: (capture) {
                     if (!scanning) return;
                     final raw = capture.barcodes.firstOrNull?.rawValue;

@@ -267,6 +267,21 @@ class PersistenceService {
 
   String? getRelaySettings() => _prefs.getString('relay_routes');
   Future<bool> setRelaySettings(String value) => _prefs.setString('relay_routes', value);
+  bool? receipt(String key) {
+    final entry = _prefs.getStringList('relay_receipts')?.where((s) => s.endsWith('|$key')).firstOrNull;
+    if (entry == null) return null;
+    return entry.split('|')[1] == 'true';
+  }
+
+  Future<bool> recordReceipt(String key, bool saved) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final old = _prefs.getStringList('relay_receipts') ?? [];
+    return _prefs.setStringList('relay_receipts', [
+      '$now|$saved|$key',
+      ...old.where((s) => !s.endsWith('|$key') && (int.tryParse(s.split('|').first) ?? 0) > now - 600000),
+    ]);
+  }
+
   List<String> getSentHistory() => _prefs.getStringList('relay_sent') ?? [];
   Future<bool> setSentHistory(List<String> entries) => _prefs.setStringList('relay_sent', entries);
 

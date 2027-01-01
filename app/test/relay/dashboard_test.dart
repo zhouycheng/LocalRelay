@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/state/settings_state.dart';
+import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
@@ -11,6 +12,7 @@ import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/relay/dashboard.dart';
 import 'package:localsend_isolates/isolate.dart';
+import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/stored_security_context.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -18,6 +20,10 @@ import 'package:refena_flutter/refena_flutter.dart';
 import '../mocks.mocks.dart';
 
 class _Settings extends Fake implements SettingsState {
+  @override
+  bool get saveToGallery => true;
+  @override
+  String? get destination => '/test/folder';
   @override
   String get alias => '工作室 Mac';
 }
@@ -87,6 +93,21 @@ void main() {
       await tester.pumpWidget(
         RefenaScope(
           overrides: [
+            deviceFullInfoProvider.overrideWithBuilder(
+              (_) => const Device(
+                signalingId: null,
+                ip: '192.168.1.100',
+                version: '2.0',
+                port: 53317,
+                alias: 'This device',
+                https: false,
+                fingerprint: 'TEST',
+                deviceModel: null,
+                deviceType: DeviceType.desktop,
+                download: false,
+                channels: [],
+              ),
+            ),
             persistenceProvider.overrideWithValue(prefs),
             settingsProvider.overrideWithNotifier((_) => _Config(prefs)),
             nearbyDevicesProvider.overrideWithNotifier(
@@ -107,12 +128,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('二维码'), findsOneWidget);
-      expect(find.text('预发列表'), findsNothing);
-      await tester.tap(width == 820 ? find.text('预发').first : find.byTooltip('预发').first);
+      expect(find.text('随身手机'), findsOneWidget);
+      expect(find.text('工作电脑'), findsNothing);
+      expect(find.text('发送文件'), findsOneWidget);
+      expect(find.text('切换绑定设备'), findsOneWidget);
+      expect(find.textContaining('已绑定'), findsNothing);
+      expect(find.textContaining('工作室 Mac'), findsNothing);
+      await tester.tap(find.byTooltip('设置'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('预发 2'), findsOneWidget);
-      await tester.tap(find.text('传输记录'));
+      expect(find.text('/test/folder'), findsOneWidget);
+      expect(find.text('图片和视频存入相册'), findsOneWidget);
+      expect(find.text('其他文件保存位置'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('传输记录'));
       await tester.pumpAndSettle();
       expect(find.text('二维码'), findsNothing);
       expect(find.text('旧版记录'), findsOneWidget);

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/send_mode.dart';
@@ -13,6 +15,7 @@ import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/relay/relay.dart';
 import 'package:localsend_app/util/message_preview.dart';
 import 'package:localsend_app/widget/dialogs/pin_dialog.dart';
 import 'package:localsend_isolates/isolate.dart';
@@ -90,6 +93,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required List<CrossFile> files,
     required bool background,
     String? relaySessionId,
+    String? photoId,
   }) async {
     // Pinned to the device the user picked, so the request is not sent at all
     // if someone else answers on that address.
@@ -99,7 +103,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
     // The ids are assigned upfront, so the checksums calculated below
     // can be mapped back to the corresponding file.
-    final selectedFiles = files.map((file) => (id: _uuid.v4(), file: file)).toList();
+    final selectedFiles = files.map((file) => (id: photoId ?? _uuid.v4(), file: file)).toList();
 
     state = state.updateSession(
       sessionId: sessionId,
@@ -119,7 +123,11 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
                 fileType: file.fileType,
                 hash: null,
                 // calculated below
-                preview: files.length == 1 && file.fileType == FileType.text ? createMessagePreview(file.bytes) : null,
+                preview: photoId?.startsWith('lr2-') == true
+                    ? 'LocalRelay/verify'
+                    : files.length == 1 && file.fileType == FileType.text
+                    ? createMessagePreview(file.bytes)
+                    : null,
                 metadata: file.lastModified != null || file.lastAccessed != null
                     ? FileMetadata(
                         lastModified: file.lastModified,
@@ -257,7 +265,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     String? pin;
     final prepareUploadCancelToken = rust_cancel.createCancellationToken();
     _prepareUploadCancelTokens[sessionId] = prepareUploadCancelToken;
-    final deadline = relaySessionId == null ? null : Timer(const Duration(seconds: 12), prepareUploadCancelToken.cancel);
+    final deadline = relaySessionId == null ? null : Timer(Duration(seconds: photoId == null ? 55 : 12), prepareUploadCancelToken.cancel);
     try {
       do {
         invalidPin = false;
@@ -389,6 +397,14 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     }
 
     final Map<String, String> fileMap;
+    if (response.statusCode == 204 && photoId != null) {
+      ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: photoId, status: FileStatus.finished);
+      state = state.updateSession(
+        sessionId: sessionId,
+        state: (s) => s?.copyWith(status: SessionStatus.finished),
+      );
+      return;
+    }
     if (response.statusCode == 204) {
       // Nothing selected
       // Interpret this as "Read and close"
@@ -523,7 +539,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   /// Reports the total session progress to the foreground service notification,
   /// so that it stays up to date while the app is minimized.
   void _updateForegroundServiceProgress(String sessionId) {
-    if (!TransferNotification.shouldUpdate) {
+    if (!Platform.isAndroid && !TransferNotification.shouldUpdate) {
       // Checked before the sum below because progress events arrive several times per second per file.
       return;
     }
@@ -546,6 +562,13 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       currentBytes += (transferNotifier.getProgress(sessionId: sessionId, fileId: sendingFile.file.id) * size).round();
     }
 
+    if (Platform.isAndroid && ref.notifier(relayProvider).busy) {
+      final active = <int>[];
+      for (final (i, f) in session.files.values.indexed) {
+        if (transferNotifier.getStatus(sessionId: sessionId, fileId: f.file.id) == FileStatus.sending) active.add(i + 1);
+      }
+      ref.notifier(relayProvider).progress(session.target.alias, active, session.files.length, currentBytes, totalBytes);
+    }
     TransferNotification.update(
       sessionId: sessionId,
       currentBytes: currentBytes,
@@ -561,10 +584,16 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       state: (s) => s?.copyWith(startTime: DateTime.now().millisecondsSinceEpoch),
     );
 
-    await _sendFiles(
-      sessionId: sessionId,
-      files: files.values.toList(),
-    );
+    if (retain && Platform.isAndroid) {
+      final list = files.values.toList();
+      for (int i = 0; i < list.length; i += 2) {
+        await ref.notifier(relayProvider).waitForResume();
+        if (state[sessionId]?.status != SessionStatus.sending) break;
+        await _sendFiles(sessionId: sessionId, files: list.skip(i).take(2).toList());
+      }
+    } else {
+      await _sendFiles(sessionId: sessionId, files: files.values.toList());
+    }
 
     _finish(sessionId: sessionId, retain: retain);
   }
@@ -705,11 +734,20 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     );
 
     try {
-      await for (final event in taskResult.events) {
+      final events = taskResult.events.timeout(
+        const Duration(seconds: 45),
+        onTimeout: (sink) {
+          ref.redux(parentIsolateProvider).dispatch(IsolateHttpUploadCancelAction(taskId: taskResult.taskId));
+          sink.addError(TimeoutException('传输长时间没有进度'));
+          sink.close();
+        },
+      );
+      await for (final event in events) {
         switch (event) {
           case HttpUploadFileStartedEvent():
             _logger.info('Sending ${state[sessionId]?.files[event.fileId]?.file.fileName}');
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.sending);
+            _updateForegroundServiceProgress(sessionId);
           case HttpUploadFileProgressEvent():
             ref
                 .notifier(fileTransferProvider)
@@ -728,8 +766,8 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
                   fileId: event.fileId,
                   progress: 1,
                 );
-            _updateForegroundServiceProgress(sessionId);
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.finished);
+            _updateForegroundServiceProgress(sessionId);
           case HttpUploadFileFailedEvent():
             _logger.warning('Error while sending file ${state[sessionId]?.files[event.fileId]?.file.fileName}: ${event.error}');
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.failed);

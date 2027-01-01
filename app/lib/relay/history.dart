@@ -1,8 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/relay/relay.dart';
+import 'package:localsend_app/relay/routes.dart';
+import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_isolates/util/file_size_helper.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -135,9 +139,66 @@ class _Record extends StatelessWidget {
         ],
       ),
       children: [
+        for (final (i, pair) in ((row['media'] as List?) ?? []).indexed)
+          if (pair != null && i < items.length)
+            Builder(
+              builder: (context) {
+                final source = pair[0] as String?;
+                final thumb = pair[1] as String?;
+                final name = items.keys.elementAt(i).toString().split('/').last;
+                final original = source == null ? null : File(source);
+                final readable = original != null && original.existsSync();
+                return ListTile(
+                  leading: thumb == null
+                      ? null
+                      : Image.file(
+                          File(thumb),
+                          width: 52,
+                          height: 52,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Icon(Icons.image_not_supported),
+                        ),
+                  title: Text(name),
+                  subtitle: Text('${(items.values.elementAt(i) as int).asReadableFileSize}${readable ? "" : " · 原文件不可用"}'),
+                  onTap: !readable || thumb == null
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          builder: (_) => Dialog(
+                            child: InteractiveViewer(child: Image.file(original, errorBuilder: (_, _, _) => const Text('原图已不可读'))),
+                          ),
+                        ),
+                  trailing: !readable
+                      ? null
+                      : PopupMenuButton<int>(
+                          tooltip: '再次发送',
+                          icon: const Icon(Icons.send_outlined),
+                          itemBuilder: (_) => [
+                            for (final (n, d) in (row['results'] as List).indexed) PopupMenuItem(value: n, child: Text('再次发送给 ${d["alias"]}')),
+                          ],
+                          onSelected: (n) async {
+                            final result = row['results'][n];
+                            final relay = context.ref.notifier(relayProvider);
+                            try {
+                              final hash = result['hashes']?[i];
+                              if (hash == null ||
+                                  (await sha256.bind(original.openRead()).first).toString().toLowerCase() != hash.toString().toLowerCase()) {
+                                return notifyRelay('原文件已变化或无法核实，请重新分享');
+                              }
+                              await relay.share(ShareAction.single, [
+                                await CrossFileConverters.convertFile(original),
+                              ], recipient: result['device'] as String);
+                            } catch (_) {
+                              await notifyRelay('无法读取原文件');
+                            }
+                          },
+                        ),
+                );
+              },
+            ),
         for (final detail in (row['details'] as List?) ?? [])
           Padding(padding: const EdgeInsets.only(bottom: 6), child: SelectableText(detail.toString())),
-        if (!success && row['incoming'] != true) const Text('如需补发，请从原应用重新分享。'),
+        if (!success && row['incoming'] != true && row['media'] == null) const Text('如需补发，请从原应用重新分享。'),
       ],
     );
   }

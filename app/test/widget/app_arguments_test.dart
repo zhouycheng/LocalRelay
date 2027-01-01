@@ -16,7 +16,7 @@ class _Prefs extends Fake implements PersistenceService {}
 
 class _Relay extends Relay {
   @override
-  Routes init() => const Routes(primary: 'mac', group: {'mac', 'pc'});
+  Routes init() => const Routes(primary: 'mac');
 }
 
 void main() {
@@ -52,7 +52,7 @@ void main() {
     expect(find.text('绑定设备'), findsOneWidget);
   });
 
-  testWidgets('a generic share offers both actions and can be cancelled', (tester) async {
+  testWidgets('ambiguous bindings never open a route chooser', (tester) async {
     await mount(tester);
     final relay = ref.notifier(relayProvider);
     final request = relay.share(null, [
@@ -69,12 +69,7 @@ void main() {
       ),
     ]);
     await tester.pumpAndSettle();
-    expect(find.text('发给默认设备'), findsOneWidget);
-    expect(find.text('mac'), findsOneWidget);
-    expect(find.text('发给预发列表'), findsOneWidget);
-    expect(find.text('2 台设备'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsNothing);
     await request;
     expect(relay.busy, isFalse);
     expect(find.text('绑定设备'), findsOneWidget);

@@ -10,7 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import org.json.JSONObject
+
 
 // Both entry points must see the same route settings and transfer state.
 internal object RelayEngine {
@@ -20,8 +20,53 @@ internal object RelayEngine {
     private var attached = false
     var pending: (() -> Unit)? = null
 
-    fun command(name: String) {
-        if (ready) channel.invokeMethod(name, null)
+    private var watcher: CameraWatcher? = null
+    private fun observe(app: Context) {
+        val target = if (Build.VERSION.SDK_INT >= 30) app.cameraTarget() else null
+        if (watcher?.target == target) return
+        watcher?.stop()
+        watcher = target?.let { CameraWatcher(app, it) }
+    }
+
+    fun restoreCamera(target: String?, since: Long, last: Long) {
+        watcher?.takeIf { it.target == target }?.restore(since, last)
+    }
+
+    var camera: Messenger? = null
+    fun reportCamera(since: Long = 0, last: Long = 0) {
+        if (ready) runCatching {
+            camera?.send(Message.obtain().apply {
+                data = Bundle().apply {
+                    putString("target", watcher?.target)
+                    putLong("since", since)
+                    putLong("last", last)
+                }
+            })
+        }
+    }
+    var batch: String? = null
+    private var label = ""
+    private var percent = 0
+    private var paused = false
+    var sharing = false
+    val sources = java.util.concurrent.ConcurrentHashMap<String,String>()
+
+    fun display(app: Context, hold: Boolean) {
+        paused = hold
+        val text = if (hold) "暂停后续文件 · $label" else label
+        val b = app.notice("send","文件发送",text).setOngoing(true).setOnlyAlertOnce(true)
+            .setProgress(100,percent,false)
+        fun action(name: String,title: String) {
+            val i = Intent(app,TransferButton::class.java).setAction(name).setData(Uri.parse(batch!!))
+            b.addAction(android.R.drawable.ic_menu_send,title,PendingIntent.getBroadcast(app,0,i,PendingIntent.FLAG_IMMUTABLE))
+        }
+        if (hold) action("resume","继续传输") else action("pause","暂停传输")
+        action("cancel","取消发送")
+        app.getSystemService(NotificationManager::class.java).notify(if (sharing) 44 else 45,b.build())
+    }
+
+    fun command(name: String, args: Any? = null) {
+        if (ready) channel.invokeMethod(name, args)
     }
 
     fun attach() {
@@ -48,9 +93,51 @@ internal object RelayEngine {
             val receiver = Intent(app, ReceiveService::class.java)
             try {
                 when (call.method) {
+                    "history" -> {
+                        val paths = call.arguments as List<*>
+                        Thread {
+                            val data = paths.map { arg ->
+                                val path = arg as? String ?: return@map null
+                                val source = sources[path] ?: path.takeIf { it.startsWith("/storage/") }
+                                val thumb = runCatching {
+                                    if (Build.VERSION.SDK_INT < 29) return@runCatching null
+                                    val bmp = android.media.ThumbnailUtils.createImageThumbnail(File(path),android.util.Size(220,220),null)
+                                    val file = File(app.noBackupFilesDir,"lr-" + java.util.UUID.randomUUID()+".jpg")
+                                    file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG,78,it) }
+                                    bmp.recycle()
+                                    file.path
+                                }.getOrNull()
+                                listOf(source,thumb)
+                            }
+                            Handler(app.mainLooper).post { result.success(data) }
+                        }.start()
+                        return@setMethodCallHandler
+                    }
+                    "watch" -> {
+                        observe(app)
+                        app.watchCamera(call.arguments == true)
+                    }
+                    "cameraOnline" -> {
+                        val times = call.arguments as List<*>
+                        reportCamera(times[0] as Long, times[1] as Long)
+                    }
+                    "progress" -> {
+                        val args = call.arguments as List<*>
+                        batch = "localrelay:" + args[0]
+                        label = args[1] as String
+                        percent = args[2] as Int
+                        display(app,paused)
+                    }
+                    "finishProgress" -> {
+                        batch = null
+                        paused = false
+                        app.getSystemService(NotificationManager::class.java).cancel(45)
+                    }
                     "ready" -> {
+                        observe(app)
                         ready = true
                         result.success(attached)
+                        reportCamera()
                         pending?.invoke()
                         pending = null
                         return@setMethodCallHandler
@@ -78,18 +165,7 @@ internal object RelayEngine {
 class ShareActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val routes = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).getString("flutter.relay_routes", "{}")
-        val compact = runCatching { JSONObject(routes!!).getBoolean("compact") }.getOrDefault(false)
-        val route = when (intent.component?.className) {
-            "org.localsend.localsend_app.SendDefault" -> "--relay-default"
-            "org.localsend.localsend_app.SendGroup" -> "--relay-group"
-            else -> return finish()
-        }
-        if (compact) {
-            AlertDialog.Builder(this).setItems(arrayOf("发给默认设备", "发给预发列表")) { _, index ->
-                forward(if (index == 0) "--relay-default" else "--relay-group")
-            }.setOnCancelListener { finish() }.show()
-        } else if (state == null) forward(route) else finish()
+        if (state == null) forward("--relay-default") else finish()
     }
 
     @Suppress("DEPRECATION")
@@ -109,6 +185,7 @@ class ShareActivity : Activity() {
                 require(packageManager.resolveContentProvider(uri.authority!!, 0)?.applicationInfo?.uid != applicationInfo.uid)
                 batch.clipData?.addItem(ClipData.Item(uri)) ?: run { batch.clipData = ClipData.newRawUri("share", uri) }
             }
+            if(cameraTarget()!=null) runCatching { watchCamera(true) }.onFailure { relayResult("直传未恢复，请打开 LocalRelay") }
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(batch) else startService(batch)
         } catch (_: Exception) {
             relayResult("分享失败，请检查读取权限后重新分享")
@@ -162,6 +239,7 @@ class ShareService : Service() {
                     val paths = (0 until clip.itemCount).map { copy(clip.getItemAt(it).uri!!, it) }
                     main.post {
                         if (canceled) return@post complete("已取消")
+                        RelayEngine.sharing = true
                         sending = true
                         main.postDelayed(timeout, 30000)
                         RelayEngine.send(listOf(route) + paths, object : MethodChannel.Result {
@@ -205,6 +283,15 @@ class ShareService : Service() {
                 }
             }
         }
+        runCatching {
+            contentResolver.query(uri, arrayOf("_data"), null,null,null)?.use {
+                if(it.moveToFirst()) {
+                    val original = File(it.getString(0)).canonicalFile
+                    if(original.path.startsWith("/storage/") && original.name == name && original.length()==target.length())
+                        RelayEngine.sources[target.absolutePath] = original.path
+                }
+            }
+        }
         return target.absolutePath
     }
 
@@ -212,6 +299,8 @@ class ShareService : Service() {
         main.removeCallbacks(timeout)
         RelayEngine.pending = null
         if (message != null) relayResult(message)
+        RelayEngine.sources.clear()
+        RelayEngine.sharing = false
         folder.deleteRecursively()
         stopSelf()
     }
