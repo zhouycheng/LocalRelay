@@ -45,6 +45,14 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         channel?.setMethodCallHandler(handleFlutterCall)
     }
 
+    func addPendingItems(files: [FileBookmarkData]) {
+        Defaults[.pendingFiles].append(contentsOf: files)
+    }
+
+    func addPendingItems(strings: [String]) {
+        Defaults[.pendingStrings].append(contentsOf: strings)
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         if #available(macOS 11, *) {
