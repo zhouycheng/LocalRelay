@@ -438,7 +438,7 @@ class PersistenceService {
   }
 
   bool isSaveToGallery() {
-    return _prefs.getBool(_saveToGallery) ?? false;
+    return _prefs.getBool(_saveToGallery) ?? checkPlatformWithGallery();
   }
 
   Future<void> setSaveToGallery(bool saveToGallery) async {

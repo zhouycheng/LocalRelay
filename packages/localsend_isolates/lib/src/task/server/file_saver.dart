@@ -49,7 +49,7 @@ Future<FileSaveTarget> prepareFileSaveTarget({
   Set<String>? reservedPaths,
   int? androidSdkInt,
 }) async {
-  final parentDirectory = saveToGallery ? cacheDirectory : destinationDirectory;
+  final parentDirectory = saveToGallery ? p.join(cacheDirectory, 'relay-incoming') : destinationDirectory;
 
   final (destinationPath, documentUri, finalName) = await digestFilePathAndPrepareDirectory(
     parentDirectory: parentDirectory,
@@ -132,20 +132,31 @@ Future<(bool, String?)> saveCachedFileToGallery({
   required bool isImage,
   required Set<String> createdDirectories,
 }) async {
+  final album = Platform.isAndroid ? 'LocalRelay' : null;
+  String? fallback;
   try {
-    isImage ? await Gal.putImage(cachedPath) : await Gal.putVideo(cachedPath);
-  } on GalException catch (e) {
-    _logger.warning('Could not save to gallery (${e.type.name}), moving to destination directory', e);
-
-    final (fallbackPath, _, _) = await digestFilePathAndPrepareDirectory(
+    isImage ? await Gal.putImage(cachedPath, album: album) : await Gal.putVideo(cachedPath, album: album);
+  } on Exception catch (e) {
+    _logger.warning('Could not save to gallery, saving to destination directory', e);
+    final (path, parentUri, name) = await digestFilePathAndPrepareDirectory(
       parentDirectory: destinationDirectory,
       fileName: fileName,
       createdDirectories: createdDirectories,
     );
-
-    _logger.info('Moving file from $cachedPath to $fallbackPath');
-    await File(cachedPath).rename(fallbackPath);
-    return (false, fallbackPath);
+    if (parentUri != null) {
+      fallback = await android_channel.copyCachedFileAndroid(parentUri: parentUri, fileName: name, cachedPath: cachedPath);
+    } else {
+      // The app cache and shared storage can be on different filesystems.
+      final file = await File(path).create(exclusive: true);
+      try {
+        await File(cachedPath).openRead().pipe(file.openWrite());
+      } catch (_) {
+        await file.delete();
+        rethrow;
+      }
+      if (Platform.isAndroid) await android_channel.scanFileAndroid(path: path);
+      fallback = path;
+    }
   }
 
   try {
@@ -153,7 +164,7 @@ Future<(bool, String?)> saveCachedFileToGallery({
   } catch (e) {
     _logger.warning('Could not delete cached file after saving to gallery', e);
   }
-  return (true, null);
+  return (fallback == null, fallback);
 }
 
 /// Turns the peer-supplied [fileName] into a relative name that stays inside
