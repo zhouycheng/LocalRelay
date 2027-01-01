@@ -87,13 +87,13 @@ jobs:
 
       - name: Verify AppImage update files
         run: |
-          test -f "LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.AppImage"
-          test -f "LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.AppImage.zsync"
+          test -f "LocalRelay-${{ needs.build.outputs.version }}-linux-arm-64.AppImage"
+          test -f "LocalRelay-${{ needs.build.outputs.version }}-linux-arm-64.AppImage.zsync"
 
       - name: Upload AppImage files
         uses: actions/upload-artifact@v6
         with:
           name: appimage-arm-64-result
           path: |
-            ./LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.AppImage
-            ./LocalSend-${{ needs.build.outputs.version }}-linux-arm-64.AppImage.zsync
+            ./LocalRelay-${{ needs.build.outputs.version }}-linux-arm-64.AppImage
+            ./LocalRelay-${{ needs.build.outputs.version }}-linux-arm-64.AppImage.zsync

@@ -14,7 +14,7 @@
 #define MyAppName "LocalRelay"
 #define MyAppVersion "1.20.0"
 #define MyAppPublisher "LocalRelay"
-#define MyAppURL "https://localsend.org"
+#define MyAppURL "https://github.com/zhouycheng/localrelay"
 #define MyAppExeName "localrelay.exe"
 #define MyAppMsixHelper "localsend_msix_helper.msix"
 

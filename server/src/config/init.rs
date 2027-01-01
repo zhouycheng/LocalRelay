@@ -7,7 +7,7 @@ pub async fn init() -> AppState {
     // Set up tracing / logging
     tracing_subscriber::fmt().with_max_level(Level::INFO).init();
 
-    tracing::info!("Starting LocalSend WebRTC signaling server...");
+    tracing::info!("Starting LocalRelay WebRTC signaling server...");
 
     // Initialize the AppState
     let trusted_proxies = TrustedProxies::from_env().unwrap_or_else(|e| panic!("{e}"));

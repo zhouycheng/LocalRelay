@@ -9,7 +9,7 @@ AppDir:
   path: AppDir
   app_info:
     id: org.localsend.localsend_app
-    name: LocalSend
+    name: LocalRelay
     icon: localsend
     version: 1.19.2
     exec: localsend_app
@@ -66,5 +66,5 @@ AppDir:
 #      command: ./AppRun
 AppImage:
   arch: x86_64
-  file_name: !ENV 'LocalSend-${APP_VERSION}-linux-x86-64.AppImage'
-  update-information: gh-releases-zsync|localsend|localsend|latest|LocalSend-*-linux-x86-64.AppImage.zsync
+  file_name: !ENV 'LocalRelay-${APP_VERSION}-linux-x86-64.AppImage'
+  update-information: gh-releases-zsync|zhouycheng|localrelay|latest|LocalRelay-*-linux-x86-64.AppImage.zsync

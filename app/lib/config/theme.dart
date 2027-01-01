@@ -11,11 +11,11 @@ import 'package:yaru/yaru.dart' as yaru;
 final _borderRadius = BorderRadius.circular(5);
 
 ThemeData getTheme(ColorMode colorMode, Color customColor, Brightness brightness, DynamicColors? dynamicColors, {required bool isTv}) {
-  final theme = colorMode == ColorMode.yaru ? _getYaruTheme(brightness) : _getLocalSendTheme(colorMode, customColor, brightness, dynamicColors);
+  final theme = colorMode == ColorMode.yaru ? _getYaruTheme(brightness) : _getLocalRelayTheme(colorMode, customColor, brightness, dynamicColors);
   return isTv ? _withFocusRing(theme) : theme;
 }
 
-ThemeData _getLocalSendTheme(ColorMode colorMode, Color customColor, Brightness brightness, DynamicColors? dynamicColors) {
+ThemeData _getLocalRelayTheme(ColorMode colorMode, Color customColor, Brightness brightness, DynamicColors? dynamicColors) {
   final colorScheme = _determineColorScheme(colorMode, customColor, brightness, dynamicColors);
 
   final lightInputBorder = OutlineInputBorder(

@@ -32,12 +32,12 @@ void main() {
     final field = find.byType(TextFormField);
     await tester.ensureVisible(field);
     await tester.tap(field);
-    await tester.enterText(field, 'Hello from LocalSend');
+    await tester.enterText(field, 'Hello from LocalRelay');
     await tester.pumpAndSettle();
     final confirm = find.widgetWithText(ElevatedButton, t.general.confirm);
     expect(confirm.hitTestable(), findsOneWidget);
     await tester.tap(confirm);
     await tester.pumpAndSettle();
-    expect(await result, 'Hello from LocalSend');
+    expect(await result, 'Hello from LocalRelay');
   });
 }

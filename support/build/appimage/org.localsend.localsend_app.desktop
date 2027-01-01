@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=LocalSend
+Name=LocalRelay
 Exec=localsend_app
 Icon=localsend
 Type=Application

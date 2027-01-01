@@ -46,15 +46,15 @@ void _run(RefenaContainer container) {
       container: container,
       child: SDTFScope(
         child: TranslationProvider(
-          child: const LocalSendApp(),
+          child: const LocalRelayApp(),
         ),
       ),
     ),
   );
 }
 
-class LocalSendApp extends StatelessWidget {
-  const LocalSendApp();
+class LocalRelayApp extends StatelessWidget {
+  const LocalRelayApp();
 
   @override
   Widget build(BuildContext context) {

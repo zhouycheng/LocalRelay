@@ -1,6 +1,6 @@
-# LocalSend Signaling Server
+# LocalRelay Signaling Server
 
-A signaling server for LocalSend. Using Rust and WebSockets.
+A Rust and WebSocket signaling server for LocalRelay and compatible LocalSend clients.
 
 ## Configuration
 

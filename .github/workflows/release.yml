@@ -111,7 +111,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: app-armeabi-v7a-release.apk
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-android-arm32v7.apk
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-android-arm32v7.apk
           asset_content_type: application/vnd.android.package-archive
 
       - name: Upload Release Asset (arm64v8)
@@ -121,7 +121,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: app-arm64-v8a-release.apk
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-android-arm64v8.apk
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-android-arm64v8.apk
           asset_content_type: application/vnd.android.package-archive
 
       - name: Upload Release Asset (x64)
@@ -131,7 +131,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: app-x86_64-release.apk
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-android-x64.apk
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-android-x64.apk
           asset_content_type: application/vnd.android.package-archive
 
       # TAR.GZ (x86_64)
@@ -154,7 +154,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.tar.gz
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
           asset_content_type: application/gzip
 
       # TAR.GZ (arm_64)
@@ -177,7 +177,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.tar.gz
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
           asset_content_type: application/gzip
 
       # DEB (x86_64)
@@ -197,7 +197,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.deb
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.deb
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.deb
           asset_content_type: application/vnd.debian.binary-package
 
       # DEB (arm_64)
@@ -217,7 +217,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.deb
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-arm-64.deb
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-arm-64.deb
           asset_content_type: application/vnd.debian.binary-package
 
       # RPM (x86_64)
@@ -237,7 +237,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.rpm
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.rpm
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.rpm
           asset_content_type: application/x-rpm
 
       # APPIMAGE (x86_64)
@@ -256,8 +256,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: appimage-x86-64-result/LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage
+          asset_path: appimage-x86-64-result/LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage
           asset_content_type: application/x-appimage
 
       - name: Upload Release Asset (AppImage zsync)
@@ -266,8 +266,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: appimage-x86-64-result/LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage.zsync
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage.zsync
+          asset_path: appimage-x86-64-result/LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage.zsync
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-linux-x86-64.AppImage.zsync
           asset_content_type: application/octet-stream
 
       # WINDOWS ZIP (x86_64)
@@ -287,7 +287,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.zip
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-windows-x86-64.zip
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-windows-x86-64.zip
           asset_content_type: application/zip
 
       # WINDOWS ZIP (arm_64)
@@ -307,7 +307,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.zip
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-windows-arm-64.zip
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-windows-arm-64.zip
           asset_content_type: application/zip
 
       # WINDOWS EXE (x86_64)
@@ -327,7 +327,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result.exe
-          asset_name: LocalSend-${{ steps.get_version.outputs.version }}-windows-x86-64.exe
+          asset_name: LocalRelay-${{ steps.get_version.outputs.version }}-windows-x86-64.exe
           asset_content_type: application/vnd.microsoft.portable-executable
 
       # LINUX CLI (x86_64)
@@ -343,8 +343,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: cli-linux-x86-64-result/LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
+          asset_path: cli-linux-x86-64-result/LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64.tar.gz
           asset_content_type: application/gzip
 
       # LINUX CLI (arm_64)
@@ -360,8 +360,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: cli-linux-arm-64-result/LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
+          asset_path: cli-linux-arm-64-result/LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64.tar.gz
           asset_content_type: application/gzip
 
       # LINUX CLI MUSL (x86_64)
@@ -377,8 +377,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: cli-linux-x86-64-musl-result/LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64-musl.tar.gz
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64-musl.tar.gz
+          asset_path: cli-linux-x86-64-musl-result/LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64-musl.tar.gz
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-x86-64-musl.tar.gz
           asset_content_type: application/gzip
 
       # LINUX CLI MUSL (arm_64)
@@ -394,8 +394,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
-          asset_path: cli-linux-arm-64-musl-result/LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64-musl.tar.gz
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64-musl.tar.gz
+          asset_path: cli-linux-arm-64-musl-result/LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64-musl.tar.gz
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-linux-arm-64-musl.tar.gz
           asset_content_type: application/gzip
 
       # WINDOWS CLI EXE (x86_64)
@@ -415,7 +415,7 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result-cli.exe
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-windows-x86-64.exe
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-windows-x86-64.exe
           asset_content_type: application/vnd.microsoft.portable-executable
 
       # WINDOWS CLI EXE (arm_64)
@@ -435,5 +435,5 @@ jobs:
         with:
           upload_url: ${{ steps.draft_release.outputs.upload_url }}
           asset_path: result-cli.exe
-          asset_name: LocalSend-CLI-${{ steps.get_version.outputs.version }}-windows-arm-64.exe
+          asset_name: LocalRelay-CLI-${{ steps.get_version.outputs.version }}-windows-arm-64.exe
           asset_content_type: application/vnd.microsoft.portable-executable

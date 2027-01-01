@@ -36,7 +36,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     }
     
     override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // LocalSend handles the close event manually
+        // LocalRelay handles the close event manually
         return false
     }
     
@@ -76,7 +76,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     }
     
     override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showLocalSendFromMenuBar()
+        showLocalRelayFromMenuBar()
         return false
     }
     
@@ -139,7 +139,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
             let menu = NSMenu()
             
             let openString = i18n["open"]!
-            let openItem = NSMenuItem(title: openString, action: #selector(showLocalSendFromMenuBar), keyEquivalent: "o")
+            let openItem = NSMenuItem(title: openString, action: #selector(showLocalRelayFromMenuBar), keyEquivalent: "o")
             menu.addItem(openItem)
             
             let quitString = i18n["quit"]!
@@ -161,8 +161,8 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         }
     }
     
-    @objc func showLocalSendFromMenuBar() {
-        channel?.invokeMethod("showLocalSendFromMenuBar", arguments: nil)
+    @objc func showLocalRelayFromMenuBar() {
+        channel?.invokeMethod("showLocalRelayFromMenuBar", arguments: nil)
     }
     
     @objc private func quitApp() {
@@ -195,7 +195,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         Defaults[.pendingFiles] = []
         Defaults[.pendingStrings] = []
         
-        self.showLocalSendFromMenuBar()
+        self.showLocalRelayFromMenuBar()
     }
     
     // START: handle opened files

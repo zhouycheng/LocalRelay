@@ -14,17 +14,17 @@ jobs:
     runs-on: ubuntu-latest
     environment: packaging
     steps:
-      - name: Publish LocalSend
+      - name: Publish LocalRelay
         uses: vedantmgoyal9/winget-releaser@main
         with:
-          identifier: LocalSend.LocalSend
-          installers-regex: '^LocalSend-[0-9]+\.[0-9]+\.[0-9]+-windows-x86-64\.exe$'
+          identifier: zhouycheng.LocalRelay
+          installers-regex: '^LocalRelay-[0-9]+\.[0-9]+\.[0-9]+-windows-x86-64\.exe$'
           release-tag: ${{ inputs.release_tag || github.event.release.tag_name }}
           token: ${{ secrets.WINGET_TOKEN }}
-      - name: Publish LocalSend CLI
+      - name: Publish LocalRelay CLI
         uses: vedantmgoyal9/winget-releaser@main
         with:
-          identifier: LocalSend.LocalSend.CLI
-          installers-regex: 'LocalSend-CLI-.*\.exe$'
+          identifier: zhouycheng.LocalRelay.CLI
+          installers-regex: 'LocalRelay-CLI-.*\.exe$'
           release-tag: ${{ inputs.release_tag || github.event.release.tag_name }}
           token: ${{ secrets.WINGET_TOKEN }}

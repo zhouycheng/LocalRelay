@@ -41,17 +41,17 @@ Android 11 及以上可开启「拍照直传」，请允许读取全部照片并
 
 ## 开发与复测
 
-基于 [LocalSend v1.19.1](https://github.com/localsend/localsend/tree/e81861cbb444a423a86262b2731c917ba7ed2eaf) 修改，保留上游 [Apache 2.0 许可](LICENSE) 与原作者署名。LocalRelay 为暂定名称。上游 README 介绍原项目。本分支重做了管理页面、系统入口、设备路由、信任校验和保存流程。主代码见 [路由和任务](app/lib/relay/relay.dart)、[界面](app/lib/relay/dashboard.dart) 和 [校验与落盘](packages/core/src/http/server/common/save.rs)。
+本项目基于 [LocalSend v1.19.1](https://github.com/localsend/localsend/tree/e81861cbb444a423a86262b2731c917ba7ed2eaf)，保留上游 [Apache 2.0 许可](LICENSE) 与原作者署名。LocalRelay 重做了管理页面、系统入口、设备路由、信任校验和保存流程。主代码见 [路由和任务](app/lib/relay/relay.dart)、[界面](app/lib/relay/dashboard.dart) 和 [校验与落盘](packages/core/src/http/server/common/save.rs)。
 
 使用 Flutter 3.41.9、Rust 1.97.1、flutter_rust_bridge 2.12.0。Android 构建使用 JDK 21 和 Android SDK 36。macOS 需要 Xcode 和 CocoaPods。以下命令从源码根目录执行，使用固定版本 Flutter。
 
 ```sh
-flutter pub get
+fvm flutter pub get
 cargo build -p rust_lib_localsend_app
-(cd app && flutter test)
-(cd packages/localsend_isolates && flutter test)
+(cd app && fvm flutter test)
+(cd packages/localsend_isolates && fvm flutter test)
 (cd packages/core && cargo test --features full)
-(cd app && flutter build apk --profile --target-platform android-arm64 --split-per-abi)
+(cd app && fvm flutter build apk --profile --target-platform android-arm64 --split-per-abi)
 ```
 
 Mac 本地测试构建只针对 Apple 芯片。下面的临时配置关闭开发者证书签名。构建后使用本机临时签名验证启动与收发。若出现 Rust 编译插件 LINKEDIT 对齐错误，保留下面两个 Cargo 环境变量。
@@ -64,7 +64,7 @@ Mac 本地测试构建只针对 Apple 芯片。下面的临时配置关闭开发
   export XCODE_XCCONFIG_FILE="$(mktemp -t LocalRelay)"
   trap 'rm -f "$XCODE_XCCONFIG_FILE"' EXIT
   printf '%s\n' 'ARCHS = arm64' 'ONLY_ACTIVE_ARCH = YES' 'MACOSX_DEPLOYMENT_TARGET = 12.0' 'CODE_SIGNING_ALLOWED = NO' 'CODE_SIGNING_REQUIRED = NO' 'CODE_SIGN_STYLE = Manual' 'CODE_SIGN_IDENTITY = -' > "$XCODE_XCCONFIG_FILE"
-  flutter build macos --release
+  fvm flutter build macos --release
   app=build/macos/Build/Products/Release/LocalRelay.app
   codesign -fs - --deep "$app"
   for extension in "$app"/Contents/PlugIns/*.appex; do

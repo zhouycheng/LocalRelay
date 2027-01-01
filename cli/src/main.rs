@@ -30,7 +30,7 @@ pub enum Command {
     },
 }
 
-/// LocalSend CLI
+/// LocalRelay CLI
 #[derive(Parser)]
 #[command(name = "localsend-cli", version, about, after_help = HELP_SECTIONS)]
 pub struct Args {

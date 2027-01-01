@@ -3,8 +3,8 @@ fn main() {
     // Code signing expects ProductName/ProductVersion on all signed binaries.
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         let mut res = winresource::WindowsResource::new();
-        res.set("ProductName", "LocalSend");
-        res.set("FileDescription", "LocalSend CLI");
+        res.set("ProductName", "LocalRelay");
+        res.set("FileDescription", "LocalRelay CLI");
         res.set("CompanyName", "Tien Nam Do");
         res.set("OriginalFilename", "localsend-cli.exe");
         res.set("InternalName", "localsend-cli");

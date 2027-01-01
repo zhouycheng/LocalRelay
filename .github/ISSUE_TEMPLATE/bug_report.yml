@@ -25,7 +25,7 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: Enter the LocalSend app version shown at the bottom of the Settings screen
+      description: Enter the LocalRelay app version shown at the bottom of the Settings screen
       placeholder: 1.19.2 (67)
     validations:
       required: true
