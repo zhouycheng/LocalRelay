@@ -155,26 +155,5 @@
         </dict>
     </array>
 
-    <key>NSServices</key>
-    <array>
-        <dict>
-            <key>NSMenuItem</key>
-            <dict><key>default</key><string>LocalRelay · 发给默认设备</string></dict>
-            <key>NSMessage</key><string>sendRelayFiles</string>
-            <key>NSUserData</key><string>--relay-default</string>
-            <key>NSPortName</key><string>LocalRelay</string>
-            <key>NSSendTypes</key>
-            <array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
-        </dict>
-        <dict>
-            <key>NSMenuItem</key>
-            <dict><key>default</key><string>LocalRelay · 发给预发列表</string></dict>
-            <key>NSMessage</key><string>sendRelayFiles</string>
-            <key>NSUserData</key><string>--relay-group</string>
-            <key>NSPortName</key><string>LocalRelay</string>
-            <key>NSSendTypes</key>
-            <array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
-        </dict>
-    </array>
 </dict>
 </plist>

@@ -88,7 +88,7 @@ try:
     for i in range(3):
         cfg = read(i)
         cfg['flutter.ls_favorites'] = [json.dumps(dict(id=str(j), ip='127.0.0.1', port=ports[j], alias='test' + str(j), fingerprint=fingerprints[j], customAlias=True)) for j in range(3) if j != i]
-        cfg['flutter.relay_routes'] = json.dumps(dict(primary='1', group=['1', '2']))
+        cfg['flutter.relay_routes'] = json.dumps(dict(primary='1' if i == 0 else '0', group=['1', '2'], ask=['0']))
         write(i, cfg)
     for i in (1, 2):
         launch(i)
@@ -107,31 +107,37 @@ try:
         assert expected in summary
         row = json.loads(read(0)['flutter.relay_sent'][0])
         assert row['id'] and len(row['items']) == len(files)
-        assert len(row['results']) == (2 if mode == 'group' else 1)
+        assert len(row['results']) == 1
         assert all(len(r['saved']) == len(files) for r in row['results'])
         if warm:
             assert sender.wait(timeout=5) == 0
         elif sender.poll() is None:
             sender.terminate()
             sender.wait(timeout=5)
-    send('default', [sample], '1/1')
+    send('default', [sample], '发送成功')
     assert (downloads(1) / sample.name).read_bytes() == sample.read_bytes() and (not list(downloads(2).iterdir()))
     resident = launch(0)
     wait(lambda: ready(0), 'start resident sender')
-    send('group', [sample, second], '2/2', warm=True)
+    send('default', [sample, second], '发送成功', warm=True)
+    for index in range(10):
+        shot = base / f'burst-{index}.jpg'
+        shot.write_bytes(os.urandom(150000))
+        send('default', [shot], '发送成功', warm=True)
+        assert (downloads(1) / shot.name).read_bytes() == shot.read_bytes()
+    print('10 consecutive transfers PASS', flush=True)
     assert resident.poll() is None
     resident.terminate()
     resident.wait(timeout=5)
-    for i in (1, 2):
-        assert (downloads(i) / second.name).read_bytes() == second.read_bytes()
-        assert len([f for f in downloads(i).iterdir() if f.read_bytes() == sample.read_bytes()]) == 3 - i
+    i = 1
+    assert (downloads(i) / second.name).read_bytes() == second.read_bytes()
+    assert len([f for f in downloads(i).iterdir() if f.read_bytes() == sample.read_bytes()]) == 3 - i
     copies = []
     for i in range(2):
         extra = base / ('extra' + str(i)) / 'photo.jpg'
         extra.parent.mkdir(exist_ok=True)
         extra.write_bytes(os.urandom(900000))
         copies.append(extra)
-    send('default', copies, '1/1')
+    send('default', copies, '发送成功')
     assert {f.read_bytes() for f in downloads(1).glob('photo*.jpg')} == {f.read_bytes() for f in copies}
     assert not list(downloads(1).glob('*.part'))
     print('parallel duplicate files PASS')
@@ -147,29 +153,27 @@ try:
     (folder / '真实文件').write_text('data')
     (folder / '相对链接').symlink_to('真实文件')
     (folder / '外部链接').symlink_to(sample)
-    send('group', [bundle, folder, sample], '2/2')
-    for i in (1, 2):
-        wait(lambda: len(json.loads(read(i)['flutter.relay_sent'][0])['items']) == 3, 'combined history')
-        received = json.loads(read(i)['flutter.relay_sent'][0])
-        assert received['incoming'] and received['results'][0]['saved'] == [True, True, True]
-        target = base / ('unzip' + str(i))
-        for item in (bundle,folder):
-            archive = downloads(i) / (item.name + '.zip')
-            assert archive.read_bytes() == (downloads(1) / archive.name).read_bytes()
-            subprocess.run(['ditto','-x','-k',archive,target],check=True)
-        assert (target / folder.name / '相对链接').is_symlink()
-        assert (target / folder.name / '外部链接').is_symlink()
-        assert (target / folder.name / '真实文件').read_text() == 'data'
-        assert os.access(target / binary.relative_to(base), os.X_OK)
-        subprocess.run(['codesign','--verify','--strict',target / bundle.name],check=True)
+    send('default', [bundle, folder, sample], '发送成功')
+    i = 1
+    wait(lambda: len(json.loads(read(i)['flutter.relay_sent'][0])['items']) == 3, 'combined history')
+    received = json.loads(read(i)['flutter.relay_sent'][0])
+    assert received['incoming'] and received['results'][0]['saved'] == [True, True, True]
+    target = base / ('unzip' + str(i))
+    for item in (bundle,folder):
+        archive = downloads(i) / (item.name + '.zip')
+        subprocess.run(['ditto','-x','-k',archive,target],check=True)
+    assert (target / folder.name / '相对链接').is_symlink()
+    assert (target / folder.name / '外部链接').is_symlink()
+    assert (target / folder.name / '真实文件').read_text() == 'data'
+    assert os.access(target / binary.relative_to(base), os.X_OK)
+    subprocess.run(['codesign','--verify','--strict',target / bundle.name],check=True)
     print('folder, signed app, ordinary file, reusable archives PASS')
     procs[1].terminate()
     procs[1].wait()
-    send('group', [second], '1/2')
+    assert not list(downloads(2).iterdir())
     procs[0].terminate()
     procs[0].wait()
-    send('default', [sample], '0/1')
-    send('group', [second], '0/2')
+    send('default', [sample], '发送失败')
     stop()
     cfg = read(1)
     cfg['flutter.ls_favorites'] = []
@@ -177,9 +181,9 @@ try:
     before = set(downloads(1).iterdir())
     launch(1)
     wait(lambda: ready(1), 'restart-revoked')
-    send('default', [second], '0/1')
+    send('default', [second], '发送失败')
     assert set(downloads(1).iterdir()) == before
-    print('delivery, duplicates, partial failure, offline, revoked PASS')
+    print('delivery, duplicates, single recipient, offline, revoked PASS')
 finally:
     stop()
     sandbox.cleanup()

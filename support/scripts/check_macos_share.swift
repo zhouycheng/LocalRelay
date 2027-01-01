@@ -1,4 +1,4 @@
-// Run after enabling both extensions. Enumerates services without sending files.
+// Run after enabling the extension. Enumerates services without sending files.
 import AppKit
 
 let app = NSApplication.shared
@@ -13,5 +13,5 @@ for group in files.map({ [$0] }) + [files] {
     let names = NSSharingService.sharingServices(forItems: group).map { $0.title }
     let relay = names.filter { $0.hasPrefix("LocalRelay") }
     print(group.map { $0.lastPathComponent }, relay)
-    guard relay.sorted() == ["LocalRelay 单发", "LocalRelay 群发"].sorted() else { exit(1) }
+    guard relay.sorted() == ["LocalRelay"] else { exit(1) }
 }

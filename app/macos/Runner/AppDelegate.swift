@@ -58,7 +58,6 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         launched = true
         launchResult?(launchArguments)
         launchResult = nil
-        NSApplication.shared.servicesProvider = self
         UNUserNotificationCenter.current().delegate = self
         if !launchArguments.contains("--hidden") {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -135,10 +134,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     private func setupStatusBarItem(i18n: [String: String]) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            let image = NSImage(named: "StatusBarItemIcon")
-            image!.size = NSSize(width: 18, height: 18)
-            image!.isTemplate = true
-            button.image = image
+            updateStatusBarProgress(nil)
             
             let menu = NSMenu()
             
@@ -271,7 +267,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
                 NSWindow.removeFrame(usingName: windowFrameStorageName)
             }
             result(nil)
-        case "removeDestinationFolderAccess":
+        case "removeExistingDestinationAccess", "removeDestinationFolderAccess":
             removeExistingDestinationAccess()
             result(nil)
         case "persistDestinationFolderAccess":
@@ -363,7 +359,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     // AppKit can deliver command-line paths as open events before Dart hands
     // the same batch to the resident process. Keep these out of shared defaults.
     private func opened(_ paths: [String]) {
-        if !ready && CommandLine.arguments.dropFirst().first.map({ ["--relay-default", "--relay-group"].contains($0) }) == true {
+        if !ready && CommandLine.arguments.dropFirst().first.map({ ["--relay-default"].contains($0) }) == true {
             return
         }
         guard !paths.isEmpty else { return }
@@ -381,7 +377,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
               let home = getpwuid(getuid())?.pointee.pw_dir else { return }
         // Only the two extension containers can choose a route. Never take an action from the document.
         let containers = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Containers")
-        let actions = ["SingleShare": "--relay-default", "GroupShare": "--relay-group"]
+        let actions = ["SingleShare": "--relay-default"]
         let dir = ticket.deletingLastPathComponent().path
         guard let route = actions.first(where: {
             containers.appendingPathComponent("app.localrelay.desktop." + $0.key + "/Data/tmp").path == dir
@@ -439,13 +435,6 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
 
     override func application(_ application: NSApplication, open urls: [URL]) {
         opened(urls.filter { $0.isFileURL }.map { $0.path })
-    }
-
-    @objc func sendRelayFiles(_ pasteboard: NSPasteboard, userData: String, error: NSErrorPointer) {
-        guard ["--relay-default", "--relay-group"].contains(userData),
-              let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else { return }
-        dispatchFiles([userData] + urls.map { $0.path })
     }
 
     private func dispatchFiles(_ command: [String]) {

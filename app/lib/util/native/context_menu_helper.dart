@@ -13,7 +13,12 @@ Future<bool> enableContextMenu() async {
     for (final action in ShareAction.values) {
       const script = r'''
 $ErrorActionPreference = 'Stop'
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($env:RELAY_LINK)
+$shell = New-Object -ComObject WScript.Shell
+foreach ($old in '发给默认设备','发给预发列表') {
+  $path = Join-Path (Split-Path $env:RELAY_LINK) "LocalRelay - $old.lnk"
+  if ((Test-Path -LiteralPath $path) -and $shell.CreateShortcut($path).TargetPath -eq $env:RELAY_EXE) { Remove-Item -LiteralPath $path }
+}
+$shortcut = $shell.CreateShortcut($env:RELAY_LINK)
 $shortcut.TargetPath = $env:RELAY_EXE
 $shortcut.Arguments = $env:RELAY_ACTION
 $shortcut.Save()
