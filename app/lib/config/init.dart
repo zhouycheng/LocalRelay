@@ -198,6 +198,16 @@ Future<RefenaContainer> preInit(List<String> args) async {
 
   await container.redux(parentIsolateProvider).dispatchAsync(IsolateSetupAction());
 
+  if (defaultTargetPlatform == TargetPlatform.macOS) {
+    container.stream(statusBarProgressProvider).map((event) => event.next).distinct().listen((percent) async {
+      try {
+        await updateStatusBarProgress(percent);
+      } catch (e) {
+        _logger.warning('Updating menu bar progress failed', e);
+      }
+    });
+  }
+
   return container;
 }
 

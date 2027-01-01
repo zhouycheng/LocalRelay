@@ -104,6 +104,34 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         }
     }
     
+    private func updateStatusBarProgress(_ percent: Int?) {
+        guard let button = statusItem?.button else { return }
+        guard let percent else {
+            let image = NSImage(named: "StatusBarItemIcon")
+            image?.size = NSSize(width: 18, height: 18)
+            image?.isTemplate = true
+            button.image = image
+            return
+        }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let track = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            track.lineWidth = 2.5
+            NSColor.black.withAlphaComponent(0.28).setStroke()
+            track.stroke()
+
+            let arc = NSBezierPath()
+            arc.lineWidth = track.lineWidth
+            arc.lineCapStyle = .round
+            arc.appendArc(withCenter: NSPoint(x: rect.midX, y: rect.midY), radius: 7,
+                          startAngle: 90, endAngle: 90 - CGFloat(max(1, percent)) * 3.6, clockwise: true)
+            NSColor.black.setStroke()
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = true
+        button.image = image
+    }
+
     private func setupStatusBarItem(i18n: [String: String]) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
@@ -254,6 +282,9 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
             } catch {
                 result(FlutterError(code: "REQUEST_FOLDER_ACCESS_FAILED", message: "An error occurred while requesting folder access", details: nil))
             }
+        case "updateStatusBarProgress":
+            updateStatusBarProgress(call.arguments as? Int)
+            result(nil)
         case "updateDockProgress":
             let progress = call.arguments as! Double
             DockProgress.progress = progress
